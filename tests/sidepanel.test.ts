@@ -757,7 +757,7 @@ describe('SidePanelApp', () => {
   it('exports the latest typed note before the debounce save fires', async () => {
     vi.setSystemTime(new Date('2026-06-08T12:00:00.000Z'));
     vi.mocked(exportDraft).mockResolvedValueOnce('Example Article.md');
-    setupChromeStorage({ [runtimeKey]: selection });
+    const { data } = setupChromeStorage({ [runtimeKey]: selection });
     const root = document.querySelector<HTMLElement>('#app')!;
     await new SidePanelApp(root).mount();
 
@@ -776,6 +776,15 @@ describe('SidePanelApp', () => {
       '2026-06-08',
       { annotationsOnly: false },
     );
+
+    let draft = getSavedDraft(data);
+    expect(draft.annotations[0].note).toBe('Immediate note');
+    expect(draft.lastExportedFileName).toBe('Example Article.md');
+
+    await vi.advanceTimersByTimeAsync(350);
+    draft = getSavedDraft(data);
+    expect(draft.annotations[0].note).toBe('Immediate note');
+    expect(draft.lastExportedFileName).toBe('Example Article.md');
   });
 
   it('edits export settings and uses them immediately on export', async () => {

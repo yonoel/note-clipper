@@ -537,6 +537,7 @@ export class SidePanelApp {
             status.textContent = `Article extraction is ${draft.extraction!.status}. Enable annotations-only export to continue.`;
             return;
           }
+          await this.flushPendingNoteSaves();
           const filename = await exportDraft(
             draft,
             this.exportSettings,
@@ -671,6 +672,16 @@ export class SidePanelApp {
     } catch (error: unknown) {
       this.reportError('Unable to save the annotation note.', error);
     }
+  }
+
+  private async flushPendingNoteSaves(): Promise<void> {
+    if (!this.draft || this.noteSaveTimers.size === 0) return;
+
+    for (const timerId of this.noteSaveTimers.values()) {
+      window.clearTimeout(timerId);
+    }
+    this.noteSaveTimers.clear();
+    await this.repository.saveDraft(this.draft);
   }
 
   private async deleteAnnotation(annotationId: string): Promise<void> {
