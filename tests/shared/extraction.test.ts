@@ -13,6 +13,19 @@ describe('extractArticleFromDocument', () => {
     expect(result.extraction.markdown).toContain('first meaningful paragraph');
   });
 
+  it('prefers article heading over earlier page heading', () => {
+    document.body.innerHTML = `
+      <header><h1>Site Header</h1></header>
+      <article>
+        <h1>Article Title</h1>
+        <p>This article content is long enough to be parsed as readable content.</p>
+      </article>
+    `;
+
+    const result = extractArticleFromDocument(document, 'https://example.com/article-title', 10);
+    expect(result.metadata.title).toBe('Article Title');
+  });
+
   it('marks weak extraction when text is too short', () => {
     document.body.innerHTML = '<article><p>Short.</p></article>';
     const result = extractArticleFromDocument(document, 'https://example.com/short', 50);

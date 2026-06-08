@@ -11,9 +11,11 @@ export function extractArticleFromDocument(document: Document, url: string, minT
   const cloned = document.cloneNode(true) as Document;
   const parsed = new Readability(cloned).parse();
   const domain = new URL(url).hostname;
-  const canonicalUrl = document.querySelector<HTMLLinkElement>('link[rel="canonical"]')?.href;
+  const canonicalUrl = document.querySelector<HTMLLinkElement>('link[rel~="canonical"]')?.href;
 
-  const articleTitle = document.querySelector<HTMLElement>('article h1, h1')?.textContent?.trim();
+  const articleTitle =
+    document.querySelector<HTMLElement>('article h1')?.textContent?.trim() ||
+    document.querySelector<HTMLElement>('h1')?.textContent?.trim();
   const title = articleTitle || parsed?.title || document.title || domain;
   const textContent = parsed?.textContent?.trim() || '';
   const htmlContent = parsed?.content || '';
