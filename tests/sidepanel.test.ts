@@ -259,6 +259,40 @@ describe('SidePanelApp', () => {
     expect(otherDraft.lastExportedFileName).toBeUndefined();
   });
 
+  it('preserves same-article annotations added while export is pending', async () => {
+    vi.setSystemTime(new Date('2026-06-08T12:00:00.000Z'));
+    let resolveExport!: (filename: string) => void;
+    vi.mocked(exportDraft).mockImplementationOnce(
+      async () =>
+        await new Promise<string>((resolve) => {
+          resolveExport = resolve;
+        }),
+    );
+    const { data } = setupChromeStorage({ [runtimeKey]: selection });
+    const root = document.querySelector<HTMLElement>('#app')!;
+    await new SidePanelApp(root).mount();
+
+    root.querySelector<HTMLButtonElement>('[data-action="export"]')!.click();
+    await flushPromises();
+    await chrome.storage.local.set({
+      [runtimeKey]: {
+        ...selection,
+        quote: 'Second selected text',
+      },
+    });
+    await flushPromises();
+
+    resolveExport('Example Article.md');
+    await flushPromises();
+
+    const draft = getSavedDraft(data);
+    expect(draft.annotations.map((annotation) => annotation.quote)).toEqual([
+      'Selected text',
+      'Second selected text',
+    ]);
+    expect(draft.lastExportedFileName).toBe('Example Article.md');
+  });
+
   it('chooses an export directory and reports success', async () => {
     vi.mocked(chooseExportDirectory).mockResolvedValueOnce(undefined);
     setupChromeStorage({ [runtimeKey]: selection });

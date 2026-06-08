@@ -126,4 +126,18 @@ describe('exportDraft', () => {
     expect(directory.abort).toHaveBeenCalledOnce();
     expect(directory.close).not.toHaveBeenCalled();
   });
+
+  it('aborts the writable stream and preserves the close error when closing fails', async () => {
+    const closeError = new Error('close failed');
+    const directory = createDirectoryHandle({
+      close: vi.fn(async () => {
+        throw closeError;
+      }),
+    });
+    vi.mocked(loadExportDirectoryHandle).mockResolvedValue(directory.handle);
+
+    await expect(exportDraft(draft, settings, '2026-06-08')).rejects.toBe(closeError);
+    expect(directory.write).toHaveBeenCalledOnce();
+    expect(directory.abort).toHaveBeenCalledOnce();
+  });
 });

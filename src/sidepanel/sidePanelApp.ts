@@ -234,8 +234,11 @@ export class SidePanelApp {
             settings,
             new Date().toISOString().slice(0, 10),
           );
-          draft.lastExportedFileName = filename;
-          await this.repository.saveDraft(draft);
+          const latestDraft = await this.repository.loadDraft(draft.key);
+          if (latestDraft) {
+            latestDraft.lastExportedFileName = filename;
+            await this.repository.saveDraft(latestDraft);
+          }
           status.textContent = `Exported ${filename}`;
         } catch (error: unknown) {
           status.textContent =
