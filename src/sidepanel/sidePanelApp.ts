@@ -227,14 +227,15 @@ export class SidePanelApp {
       .querySelector('[data-action="export"]')!
       .addEventListener('click', async () => {
         try {
+          const draft = this.draft!;
           const settings = await this.repository.loadSettings();
           const filename = await exportDraft(
-            this.draft!,
+            draft,
             settings,
             new Date().toISOString().slice(0, 10),
           );
-          this.draft!.lastExportedFileName = filename;
-          await this.repository.saveDraft(this.draft!);
+          draft.lastExportedFileName = filename;
+          await this.repository.saveDraft(draft);
           status.textContent = `Exported ${filename}`;
         } catch (error: unknown) {
           status.textContent =

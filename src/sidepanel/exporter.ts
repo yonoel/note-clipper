@@ -60,7 +60,18 @@ export async function exportDraft(
   const markdown = buildMarkdown(draft, settings, createdDate);
   const fileHandle = await handle.getFileHandle(filename, { create: true });
   const writable = await fileHandle.createWritable();
-  await writable.write(markdown);
-  await writable.close();
+  try {
+    await writable.write(markdown);
+    await writable.close();
+  } catch (error: unknown) {
+    if (typeof writable.abort === 'function') {
+      try {
+        await writable.abort();
+      } catch {
+        // Preserve the original write/close failure for callers.
+      }
+    }
+    throw error;
+  }
   return filename;
 }

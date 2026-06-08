@@ -89,6 +89,8 @@ function getSavedDraft(data: Map<string, unknown>, url = selection.url): Article
 describe('SidePanelApp', () => {
   beforeEach(() => {
     vi.useFakeTimers();
+    vi.mocked(chooseExportDirectory).mockReset();
+    vi.mocked(exportDraft).mockReset();
     vi.spyOn(crypto, 'randomUUID')
       .mockReturnValueOnce('00000000-0000-4000-8000-000000000001')
       .mockReturnValueOnce('00000000-0000-4000-8000-000000000002')
@@ -220,6 +222,41 @@ describe('SidePanelApp', () => {
     expect(root.querySelector('.export-status')?.textContent).toBe(
       'Exported Example Article.md',
     );
+  });
+
+  it('saves the draft captured at export click time when a new selection arrives during export', async () => {
+    vi.setSystemTime(new Date('2026-06-08T12:00:00.000Z'));
+    let resolveExport!: (filename: string) => void;
+    vi.mocked(exportDraft).mockImplementationOnce(
+      async () =>
+        await new Promise<string>((resolve) => {
+          resolveExport = resolve;
+        }),
+    );
+    const { data } = setupChromeStorage({ [runtimeKey]: selection });
+    const root = document.querySelector<HTMLElement>('#app')!;
+    await new SidePanelApp(root).mount();
+    const originalKey = getSavedDraft(data).key;
+
+    root.querySelector<HTMLButtonElement>('[data-action="export"]')!.click();
+    await flushPromises();
+    await chrome.storage.local.set({
+      [runtimeKey]: {
+        ...selection,
+        quote: 'Other article quote',
+        url: 'https://other.example/article',
+        title: 'Other Article',
+      },
+    });
+    await flushPromises();
+
+    resolveExport('Example Article.md');
+    await flushPromises();
+
+    const originalDraft = data.get(originalKey) as ArticleDraft;
+    const otherDraft = getSavedDraft(data, 'https://other.example/article');
+    expect(originalDraft.lastExportedFileName).toBe('Example Article.md');
+    expect(otherDraft.lastExportedFileName).toBeUndefined();
   });
 
   it('chooses an export directory and reports success', async () => {

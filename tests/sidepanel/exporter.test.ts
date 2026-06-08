@@ -34,30 +34,96 @@ const settings: ExportSettings = {
   frontmatterFields: ['title', 'source', 'site', 'created', 'tags'],
 };
 
+function createDirectoryHandle({
+  queryPermission = 'granted',
+  requestPermission = 'granted',
+  write = vi.fn(),
+  close = vi.fn(async () => undefined),
+  abort = vi.fn(async () => undefined),
+}: {
+  queryPermission?: PermissionState;
+  requestPermission?: PermissionState;
+  write?: ReturnType<typeof vi.fn>;
+  close?: ReturnType<typeof vi.fn>;
+  abort?: ReturnType<typeof vi.fn>;
+} = {}) {
+  const createWritable = vi.fn(async () => ({ write, close, abort }));
+  const getFileHandle = vi.fn(async () => ({ createWritable }));
+  const handle = {
+    queryPermission: vi.fn(async () => queryPermission),
+    requestPermission: vi.fn(async () => requestPermission),
+    getFileHandle,
+  } as unknown as FileSystemDirectoryHandle;
+
+  return {
+    handle,
+    queryPermission: handle.queryPermission,
+    requestPermission: handle.requestPermission,
+    getFileHandle,
+    createWritable,
+    write,
+    close,
+    abort,
+  };
+}
+
 describe('exportDraft', () => {
   beforeEach(() => {
     vi.mocked(loadExportDirectoryHandle).mockReset();
   });
 
+  it('fails when no export directory is configured', async () => {
+    vi.mocked(loadExportDirectoryHandle).mockResolvedValue(undefined);
+
+    await expect(exportDraft(draft, settings, '2026-06-08')).rejects.toThrow(
+      'Export directory is not configured.',
+    );
+  });
+
+  it('fails when write permission is denied', async () => {
+    const directory = createDirectoryHandle({
+      queryPermission: 'prompt',
+      requestPermission: 'denied',
+    });
+    vi.mocked(loadExportDirectoryHandle).mockResolvedValue(directory.handle);
+
+    await expect(exportDraft(draft, settings, '2026-06-08')).rejects.toThrow(
+      'Export directory write permission was not granted.',
+    );
+    expect(directory.requestPermission).toHaveBeenCalledWith({ mode: 'readwrite' });
+    expect(directory.getFileHandle).not.toHaveBeenCalled();
+  });
+
   it('writes rendered Markdown to the configured directory and returns the filename', async () => {
-    const write = vi.fn();
-    const close = vi.fn(async () => undefined);
-    const createWritable = vi.fn(async () => ({ write, close }));
-    const getFileHandle = vi.fn(async () => ({ createWritable }));
-    const handle = {
-      queryPermission: vi.fn(async () => 'granted' as PermissionState),
-      requestPermission: vi.fn(),
-      getFileHandle,
-    } as unknown as FileSystemDirectoryHandle;
-    vi.mocked(loadExportDirectoryHandle).mockResolvedValue(handle);
+    const directory = createDirectoryHandle();
+    vi.mocked(loadExportDirectoryHandle).mockResolvedValue(directory.handle);
 
     const filename = await exportDraft(draft, settings, '2026-06-08');
 
     expect(filename).toBe('2026-06-08-Example Article.md');
-    expect(getFileHandle).toHaveBeenCalledWith(filename, { create: true });
-    expect(write).toHaveBeenCalledWith(expect.stringContaining('title: "Example Article"'));
-    expect(write).toHaveBeenCalledWith(expect.stringContaining('> Important quote'));
-    expect(write).toHaveBeenCalledWith(expect.stringContaining('Remember this'));
-    expect(close).toHaveBeenCalledOnce();
+    expect(directory.getFileHandle).toHaveBeenCalledWith(filename, { create: true });
+    expect(directory.write).toHaveBeenCalledWith(
+      expect.stringContaining('title: "Example Article"'),
+    );
+    expect(directory.write).toHaveBeenCalledWith(
+      expect.stringContaining('> Important quote'),
+    );
+    expect(directory.write).toHaveBeenCalledWith(expect.stringContaining('Remember this'));
+    expect(directory.close).toHaveBeenCalledOnce();
+    expect(directory.abort).not.toHaveBeenCalled();
+  });
+
+  it('aborts the writable stream and preserves the write error when writing fails', async () => {
+    const writeError = new Error('disk full');
+    const directory = createDirectoryHandle({
+      write: vi.fn(async () => {
+        throw writeError;
+      }),
+    });
+    vi.mocked(loadExportDirectoryHandle).mockResolvedValue(directory.handle);
+
+    await expect(exportDraft(draft, settings, '2026-06-08')).rejects.toBe(writeError);
+    expect(directory.abort).toHaveBeenCalledOnce();
+    expect(directory.close).not.toHaveBeenCalled();
   });
 });
