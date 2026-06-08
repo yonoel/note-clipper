@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { sanitizeFileName } from '../../src/shared/sanitize';
 import { renderFilenameTemplate, renderFrontmatterValue } from '../../src/shared/template';
 
 const vars = {
@@ -23,5 +24,11 @@ describe('renderFilenameTemplate', () => {
 describe('renderFrontmatterValue', () => {
   it('escapes quotes for YAML strings', () => {
     expect(renderFrontmatterValue('He said "hello"')).toBe('"He said \\"hello\\""');
+  });
+});
+
+describe('sanitizeFileName', () => {
+  it('normalizes whitespace after removing illegal filename characters', () => {
+    expect(sanitizeFileName('A / B')).toBe('A B');
   });
 });
