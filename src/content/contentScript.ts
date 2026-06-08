@@ -21,6 +21,8 @@ const MAX_LOCATE_QUOTE_LENGTH = 5_000;
 const MAX_LOCATE_CONTEXT_LENGTH = 2_000;
 const MAX_LOCATE_TEXT_NODES = 2_500;
 const MAX_LOCATE_SEARCHABLE_CHARS = 250_000;
+const MAX_LOCATE_OCCURRENCES = 1_000;
+const LOCATE_CONTEXT_MARGIN = 32;
 
 interface TextPosition {
   node: Text;
@@ -116,25 +118,46 @@ function getSearchableText(textNodes: Text[]): { text: string; positions: TextPo
 }
 
 function findQuoteStartIndex(text: string, quote: string, context: LocateContext): number {
+  if (!context.prefix && !context.suffix) return text.indexOf(quote);
+
   let bestIndex = -1;
   let bestScore = -1;
+  let firstIndex = -1;
   let fromIndex = 0;
+  let occurrences = 0;
+  const bestPossibleScore = Number(Boolean(context.prefix)) + Number(Boolean(context.suffix));
 
   while (fromIndex <= text.length) {
     const startIndex = text.indexOf(quote, fromIndex);
     if (startIndex === -1) break;
+    if (firstIndex === -1) firstIndex = startIndex;
 
     const afterStartIndex = startIndex + quote.length;
-    const before = text.slice(0, startIndex);
-    const after = text.slice(afterStartIndex);
     let score = 0;
 
-    if (context.prefix && before.trimEnd().endsWith(context.prefix)) score += 1;
-    if (context.suffix && after.trimStart().startsWith(context.suffix)) score += 1;
+    if (context.prefix) {
+      const prefixStartIndex = Math.max(0, startIndex - context.prefix.length - LOCATE_CONTEXT_MARGIN);
+      const before = text.slice(prefixStartIndex, startIndex);
+      if (before.trimEnd().endsWith(context.prefix)) score += 1;
+    }
+
+    if (context.suffix) {
+      const suffixEndIndex = Math.min(
+        text.length,
+        afterStartIndex + context.suffix.length + LOCATE_CONTEXT_MARGIN,
+      );
+      const after = text.slice(afterStartIndex, suffixEndIndex);
+      if (after.trimStart().startsWith(context.suffix)) score += 1;
+    }
 
     if (score > bestScore) {
       bestIndex = startIndex;
       bestScore = score;
+    }
+
+    occurrences += 1;
+    if (score === bestPossibleScore || occurrences >= MAX_LOCATE_OCCURRENCES) {
+      return bestScore > 0 ? bestIndex : firstIndex;
     }
 
     fromIndex = startIndex + Math.max(quote.length, 1);

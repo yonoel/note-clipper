@@ -208,6 +208,19 @@ describe('content script selection trigger', () => {
     expect(marks.map((mark) => mark.textContent).join('')).toBe('spanning inline');
   });
 
+  it('fast-paths high-frequency short quotes when no context is provided', () => {
+    document.body.innerHTML = `<article><p>${'a '.repeat(600)}target</p></article>`;
+    const slice = vi.spyOn(String.prototype, 'slice');
+
+    expect(highlightQuote('a')).toBe(true);
+
+    const fullWindowSlices = slice.mock.calls.filter(
+      ([start, end]) => typeof start === 'number' && start >= 0 && end === undefined,
+    );
+    expect(fullWindowSlices.length).toBeLessThanOrEqual(4);
+    expect(document.querySelector('.opc-note-clipper-highlight')?.textContent).toBe('a');
+  });
+
   it('sends article extraction with the annotation selection message', async () => {
     document.title = 'Extractable Article';
     document.body.innerHTML = `
