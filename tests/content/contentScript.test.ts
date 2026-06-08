@@ -221,6 +221,25 @@ describe('content script selection trigger', () => {
     expect(document.querySelector('.opc-note-clipper-highlight')?.textContent).toBe('a');
   });
 
+  it('does not fall back to the first occurrence when capped context search has no match', () => {
+    document.body.innerHTML = `
+      <article>
+        <p>${'a unrelated '.repeat(1_100)}late context a matching tail.</p>
+      </article>
+    `;
+
+    expect(
+      handleLocateAnnotationMessage({
+        type: 'locate-annotation',
+        quote: 'a',
+        prefix: 'late context',
+        suffix: 'matching tail.',
+      }),
+    ).toEqual({ found: false });
+
+    expect(document.querySelector('.opc-note-clipper-highlight')).toBeNull();
+  });
+
   it('sends article extraction with the annotation selection message', async () => {
     document.title = 'Extractable Article';
     document.body.innerHTML = `

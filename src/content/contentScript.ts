@@ -157,7 +157,7 @@ function findQuoteStartIndex(text: string, quote: string, context: LocateContext
 
     occurrences += 1;
     if (score === bestPossibleScore || occurrences >= MAX_LOCATE_OCCURRENCES) {
-      return bestScore > 0 ? bestIndex : firstIndex;
+      return bestScore > 0 ? bestIndex : -1;
     }
 
     fromIndex = startIndex + Math.max(quote.length, 1);
