@@ -14,6 +14,8 @@ const MAX_BYLINE_LENGTH = 300;
 const MAX_PUBLISHED_AT_LENGTH = 100;
 const MAX_REASON_LENGTH = 1_000;
 const MAX_MARKDOWN_LENGTH = 1_000_000;
+const MAX_LOCATE_QUOTE_LENGTH = 5_000;
+const MAX_LOCATE_CONTEXT_LENGTH = 2_000;
 
 interface SelectionPayload {
   quote: string;
@@ -527,6 +529,15 @@ export class SidePanelApp {
 
   private async locateAnnotation(annotation: Annotation, status: HTMLElement): Promise<void> {
     try {
+      if (
+        annotation.quote.length > MAX_LOCATE_QUOTE_LENGTH ||
+        (annotation.prefix !== undefined && annotation.prefix.length > MAX_LOCATE_CONTEXT_LENGTH) ||
+        (annotation.suffix !== undefined && annotation.suffix.length > MAX_LOCATE_CONTEXT_LENGTH)
+      ) {
+        status.textContent = 'Annotation locate payload is too large to send safely.';
+        return;
+      }
+
       status.textContent = 'Locating annotation...';
       const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
       if (typeof activeTab?.id !== 'number') {
@@ -534,10 +545,13 @@ export class SidePanelApp {
         return;
       }
 
-      const response = await chrome.tabs.sendMessage(activeTab.id, {
+      const message = {
         type: 'locate-annotation',
         quote: annotation.quote,
-      });
+        ...(annotation.prefix ? { prefix: annotation.prefix } : {}),
+        ...(annotation.suffix ? { suffix: annotation.suffix } : {}),
+      };
+      const response = await chrome.tabs.sendMessage(activeTab.id, message);
       status.textContent =
         response && typeof response === 'object' && (response as { found?: unknown }).found === true
           ? 'Annotation located on the active page.'

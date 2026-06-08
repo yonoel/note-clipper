@@ -647,9 +647,36 @@ describe('SidePanelApp', () => {
     expect(sendMessage).toHaveBeenCalledWith(123, {
       type: 'locate-annotation',
       quote: selection.quote,
+      prefix: selection.prefix,
+      suffix: selection.suffix,
     });
     expect(root.querySelector('.annotation-status')?.textContent).toBe(
       'Annotation located on the active page.',
+    );
+  });
+
+  it('does not send an oversized locate payload', async () => {
+    const query = vi.fn(async () => [{ id: 123 } as chrome.tabs.Tab]);
+    const sendMessage = vi.fn(async () => ({ found: true }));
+    setupChromeStorage(
+      {
+        [runtimeKey]: {
+          ...selection,
+          quote: 'x'.repeat(5_001),
+        },
+      },
+      { query, sendMessage },
+    );
+    const root = document.querySelector<HTMLElement>('#app')!;
+    await new SidePanelApp(root).mount();
+
+    root.querySelector<HTMLButtonElement>('[data-action="locate"]')!.click();
+    await flushPromises();
+
+    expect(query).not.toHaveBeenCalled();
+    expect(sendMessage).not.toHaveBeenCalled();
+    expect(root.querySelector('.annotation-status')?.textContent).toBe(
+      'Annotation locate payload is too large to send safely.',
     );
   });
 

@@ -17,6 +17,10 @@ const HIGHLIGHT_CLASS = 'opc-note-clipper-highlight';
 const CONTEXT_WINDOW = 60;
 const VIEWPORT_MARGIN = 8;
 const NO_RECEIVER_ERROR = 'Could not establish connection. Receiving end does not exist.';
+const MAX_LOCATE_QUOTE_LENGTH = 5_000;
+const MAX_LOCATE_CONTEXT_LENGTH = 2_000;
+const MAX_LOCATE_TEXT_NODES = 2_500;
+const MAX_LOCATE_SEARCHABLE_CHARS = 250_000;
 
 interface TextPosition {
   node: Text;
@@ -26,6 +30,13 @@ interface TextPosition {
 interface LocateAnnotationMessage {
   type: 'locate-annotation';
   quote: unknown;
+  prefix?: unknown;
+  suffix?: unknown;
+}
+
+interface LocateContext {
+  prefix?: string;
+  suffix?: string;
 }
 
 function removeTrigger(): void {
@@ -43,18 +54,28 @@ function isSkippableTextNode(node: Text): boolean {
   );
 }
 
-function getTextNodes(): Text[] {
+function getTextNodesWithinBudget(): { nodes: Text[]; budgetExceeded: boolean } {
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
     acceptNode: (node) =>
       isSkippableTextNode(node as Text) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
   });
   const nodes: Text[] = [];
+  let searchableCharacters = 0;
 
   while (walker.nextNode()) {
-    nodes.push(walker.currentNode as Text);
+    const node = walker.currentNode as Text;
+    nodes.push(node);
+    searchableCharacters += node.data.length;
+
+    if (
+      nodes.length > MAX_LOCATE_TEXT_NODES ||
+      searchableCharacters > MAX_LOCATE_SEARCHABLE_CHARS
+    ) {
+      return { nodes: [], budgetExceeded: true };
+    }
   }
 
-  return nodes;
+  return { nodes, budgetExceeded: false };
 }
 
 function unwrapExistingHighlights(): void {
@@ -63,12 +84,12 @@ function unwrapExistingHighlights(): void {
   }
 }
 
-function getSearchableText(): { text: string; positions: TextPosition[] } {
+function getSearchableText(textNodes: Text[]): { text: string; positions: TextPosition[] } {
   const positions: TextPosition[] = [];
   let text = '';
   let previousWasWhitespace = true;
 
-  for (const node of getTextNodes()) {
+  for (const node of textNodes) {
     for (let offset = 0; offset < node.data.length; offset += 1) {
       const character = node.data[offset];
       if (/\s/.test(character)) {
@@ -94,6 +115,34 @@ function getSearchableText(): { text: string; positions: TextPosition[] } {
   return { text, positions };
 }
 
+function findQuoteStartIndex(text: string, quote: string, context: LocateContext): number {
+  let bestIndex = -1;
+  let bestScore = -1;
+  let fromIndex = 0;
+
+  while (fromIndex <= text.length) {
+    const startIndex = text.indexOf(quote, fromIndex);
+    if (startIndex === -1) break;
+
+    const afterStartIndex = startIndex + quote.length;
+    const before = text.slice(0, startIndex);
+    const after = text.slice(afterStartIndex);
+    let score = 0;
+
+    if (context.prefix && before.trimEnd().endsWith(context.prefix)) score += 1;
+    if (context.suffix && after.trimStart().startsWith(context.suffix)) score += 1;
+
+    if (score > bestScore) {
+      bestIndex = startIndex;
+      bestScore = score;
+    }
+
+    fromIndex = startIndex + Math.max(quote.length, 1);
+  }
+
+  return bestIndex;
+}
+
 function wrapTextSegment(node: Text, startOffset: number, endOffset: number): HTMLElement | undefined {
   if (endOffset <= startOffset) return undefined;
 
@@ -117,14 +166,21 @@ function wrapTextSegment(node: Text, startOffset: number, endOffset: number): HT
   }
 }
 
-export function highlightQuote(quote: string): boolean {
+export function highlightQuote(quote: string, context: LocateContext = {}): boolean {
   const normalizedQuote = normalizeText(quote);
-  if (!normalizedQuote) return false;
+  const normalizedContext: LocateContext = {
+    ...(context.prefix ? { prefix: normalizeText(context.prefix) } : {}),
+    ...(context.suffix ? { suffix: normalizeText(context.suffix) } : {}),
+  };
+  if (!normalizedQuote || normalizedQuote.length > MAX_LOCATE_QUOTE_LENGTH) return false;
 
   unwrapExistingHighlights();
 
-  const { text, positions } = getSearchableText();
-  const startIndex = text.indexOf(normalizedQuote);
+  const { nodes: textNodes, budgetExceeded } = getTextNodesWithinBudget();
+  if (budgetExceeded) return false;
+
+  const { text, positions } = getSearchableText(textNodes);
+  const startIndex = findQuoteStartIndex(text, normalizedQuote, normalizedContext);
   if (startIndex === -1) return false;
 
   const endIndex = startIndex + normalizedQuote.length - 1;
@@ -132,7 +188,6 @@ export function highlightQuote(quote: string): boolean {
   const end = positions[endIndex];
   if (!start || !end) return false;
 
-  const textNodes = getTextNodes();
   const startNodeIndex = textNodes.indexOf(start.node);
   const endNodeIndex = textNodes.indexOf(end.node);
   if (startNodeIndex === -1 || endNodeIndex === -1 || startNodeIndex > endNodeIndex) {
@@ -158,9 +213,25 @@ export function handleLocateAnnotationMessage(message: unknown): { found: boolea
 
   const candidate = message as Partial<LocateAnnotationMessage>;
   if (candidate.type !== 'locate-annotation') return undefined;
-  if (typeof candidate.quote !== 'string') return { found: false };
+  if (
+    typeof candidate.quote !== 'string' ||
+    candidate.quote.length > MAX_LOCATE_QUOTE_LENGTH ||
+    (candidate.prefix !== undefined &&
+      (typeof candidate.prefix !== 'string' ||
+        candidate.prefix.length > MAX_LOCATE_CONTEXT_LENGTH)) ||
+    (candidate.suffix !== undefined &&
+      (typeof candidate.suffix !== 'string' ||
+        candidate.suffix.length > MAX_LOCATE_CONTEXT_LENGTH))
+  ) {
+    return { found: false };
+  }
 
-  return { found: highlightQuote(candidate.quote) };
+  return {
+    found: highlightQuote(candidate.quote, {
+      ...(candidate.prefix ? { prefix: candidate.prefix } : {}),
+      ...(candidate.suffix ? { suffix: candidate.suffix } : {}),
+    }),
+  };
 }
 
 function getRangeContainer(range: Range): Element {

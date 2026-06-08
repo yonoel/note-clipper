@@ -149,6 +149,65 @@ describe('content script selection trigger', () => {
     expect(document.querySelector('mark mark')).toBeNull();
   });
 
+  it('uses prefix and suffix context to locate a repeated quote occurrence', () => {
+    document.body.innerHTML = `
+      <article>
+        <p>First lead Shared quote first tail.</p>
+        <p>Second lead <strong>Shared quote</strong> second tail.</p>
+      </article>
+    `;
+
+    expect(
+      handleLocateAnnotationMessage({
+        type: 'locate-annotation',
+        quote: 'Shared quote',
+        prefix: 'Second lead',
+        suffix: 'second tail.',
+      }),
+    ).toEqual({ found: true });
+
+    const firstParagraph = document.querySelectorAll('p')[0];
+    const secondParagraph = document.querySelectorAll('p')[1];
+    expect(firstParagraph.querySelector('.opc-note-clipper-highlight')).toBeNull();
+    expect(secondParagraph.querySelector('.opc-note-clipper-highlight')?.textContent).toBe(
+      'Shared quote',
+    );
+  });
+
+  it('rejects oversized locate messages without highlighting the page', () => {
+    document.body.innerHTML = '<article><p>Visible quote.</p></article>';
+
+    expect(
+      handleLocateAnnotationMessage({
+        type: 'locate-annotation',
+        quote: `${'x'.repeat(20_001)}`,
+      }),
+    ).toEqual({ found: false });
+
+    expect(document.querySelector('.opc-note-clipper-highlight')).toBeNull();
+  });
+
+  it('returns false before mapping characters when the page scan budget is exceeded', () => {
+    document.body.innerHTML = `<article>${'<span>tiny text</span>'.repeat(2_501)}</article>`;
+
+    expect(highlightQuote('tiny text')).toBe(false);
+
+    expect(document.querySelector('.opc-note-clipper-highlight')).toBeNull();
+  });
+
+  it('highlights a quote that spans inline sibling nodes', () => {
+    document.body.innerHTML = `
+      <article>
+        <p>Lead <strong>spanning</strong><em> inline</em> tail.</p>
+      </article>
+    `;
+
+    expect(highlightQuote('spanning inline')).toBe(true);
+
+    const marks = Array.from(document.querySelectorAll('mark.opc-note-clipper-highlight'));
+    expect(marks.map((mark) => mark.textContent).join('')).toBe('spanning inline');
+  });
+
   it('sends article extraction with the annotation selection message', async () => {
     document.title = 'Extractable Article';
     document.body.innerHTML = `
