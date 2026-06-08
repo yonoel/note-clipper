@@ -300,7 +300,7 @@ describe('SidePanelApp', () => {
     expect(draft.annotations).toHaveLength(1);
   });
 
-  it('merges URL-key draft into canonical draft when both exist', async () => {
+  it('merges URL-key draft into canonical draft and prefers current ready extraction', async () => {
     vi.setSystemTime(new Date('2026-06-08T12:00:00.000Z'));
     const canonicalKey = getDraftKey({
       url: selection.url,
@@ -399,9 +399,27 @@ describe('SidePanelApp', () => {
     expect(draft.annotations.find((annotation) => annotation.id === 'duplicate')?.quote).toBe(
       'Canonical duplicate wins',
     );
-    expect(draft.extraction).toEqual(urlDraft.extraction);
+    expect(draft.extraction).toEqual(readyExtractionResult.extraction);
     expect(draft.lastExportedFileName).toBe('Legacy Export.md');
     expect(draft.updatedAt).toBe('2026-06-08T12:00:00.000Z');
+    expect(root.querySelector('.extraction-warning')).toBeNull();
+
+    vi.mocked(exportDraft).mockResolvedValueOnce('Canonical Title.md');
+    root.querySelector<HTMLButtonElement>('[data-action="export"]')!.click();
+    await flushPromises();
+    await flushPromises();
+
+    expect(exportDraft).toHaveBeenCalledWith(
+      expect.objectContaining({
+        extraction: expect.objectContaining({ status: 'ready' }),
+      }),
+      expect.objectContaining({ filenameTemplate: '{{title}}.md' }),
+      '2026-06-08',
+      { annotationsOnly: false },
+    );
+    expect(root.querySelector('.export-status')?.textContent).toBe(
+      'Exported Canonical Title.md',
+    );
   });
 
   it('ignores malformed extraction payloads while consuming the annotation', async () => {

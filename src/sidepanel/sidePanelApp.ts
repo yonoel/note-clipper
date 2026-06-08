@@ -1,6 +1,6 @@
 import { ChromeDraftRepository } from '../shared/storage';
 import type { ExtractionResult } from '../shared/extraction';
-import type { Annotation, ArticleDraft, ArticleMetadata } from '../shared/types';
+import type { Annotation, ArticleDraft, ArticleExtraction, ArticleMetadata } from '../shared/types';
 import { getDraftKey, normalizeUrl } from '../shared/url';
 import { chooseExportDirectory, exportDraft } from './exporter';
 
@@ -191,6 +191,20 @@ function mergeDrafts(primary: ArticleDraft, legacy: ArticleDraft): ArticleDraft 
   };
 }
 
+function extractionPriority(extraction: ArticleExtraction | undefined): number {
+  if (!extraction) return 0;
+  if (extraction.status === 'failed') return 1;
+  if (extraction.status === 'weak') return 2;
+  return 3;
+}
+
+function shouldReplaceExtraction(
+  existing: ArticleExtraction | undefined,
+  incoming: ArticleExtraction,
+): boolean {
+  return extractionPriority(incoming) > extractionPriority(existing);
+}
+
 export class SidePanelApp {
   private draft?: ArticleDraft;
   private statusMessage?: string;
@@ -290,7 +304,7 @@ export class SidePanelApp {
       this.annotationsOnlyDraftKey = undefined;
     }
 
-    if (extracted && !this.draft.extraction) {
+    if (extracted && shouldReplaceExtraction(this.draft.extraction, extracted.extraction)) {
       this.draft.metadata = existing
         ? backfillMetadata(this.draft.metadata, extracted.metadata)
         : extracted.metadata;
