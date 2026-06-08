@@ -503,6 +503,15 @@ export class SidePanelApp {
     locateButton.dataset.action = 'locate';
     locateButton.textContent = 'Locate';
 
+    const locateStatus = document.createElement('p');
+    locateStatus.className = 'annotation-status';
+    locateStatus.setAttribute('role', 'status');
+    locateStatus.setAttribute('aria-live', 'polite');
+
+    locateButton.addEventListener('click', () => {
+      void this.locateAnnotation(annotation, locateStatus);
+    });
+
     const deleteButton = document.createElement('button');
     deleteButton.type = 'button';
     deleteButton.dataset.action = 'delete';
@@ -512,8 +521,31 @@ export class SidePanelApp {
     });
 
     actions.append(locateButton, deleteButton);
-    item.append(quote, textarea, actions);
+    item.append(quote, textarea, actions, locateStatus);
     return item;
+  }
+
+  private async locateAnnotation(annotation: Annotation, status: HTMLElement): Promise<void> {
+    try {
+      status.textContent = 'Locating annotation...';
+      const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (typeof activeTab?.id !== 'number') {
+        status.textContent = 'No active tab is available to locate this annotation.';
+        return;
+      }
+
+      const response = await chrome.tabs.sendMessage(activeTab.id, {
+        type: 'locate-annotation',
+        quote: annotation.quote,
+      });
+      status.textContent =
+        response && typeof response === 'object' && (response as { found?: unknown }).found === true
+          ? 'Annotation located on the active page.'
+          : 'Quote not found on the active page.';
+    } catch (error: unknown) {
+      console.error('[opc-note-clipper] Unable to locate the annotation.', error);
+      status.textContent = 'Unable to locate the annotation on the active page.';
+    }
   }
 
   private async saveAnnotationNote(annotationId: string, note: string): Promise<void> {

@@ -1,13 +1,18 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   getSelectionContext,
+  handleLocateAnnotationMessage,
   handleRuntimeLastError,
+  highlightQuote,
   shouldSuppressRuntimeError,
   updateTriggerPosition,
 } from '../../src/content/contentScript';
 
+const originalScrollIntoView = Element.prototype.scrollIntoView;
+
 describe('content script selection trigger', () => {
   afterEach(() => {
+    Element.prototype.scrollIntoView = originalScrollIntoView;
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     window.getSelection()?.removeAllRanges();
@@ -103,6 +108,45 @@ describe('content script selection trigger', () => {
 
     expect(button.style.left).toBe('222px');
     expect(button.style.top).toBe('200px');
+  });
+
+  it('highlights a located quote and scrolls it into view', () => {
+    const scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
+    document.body.innerHTML = '<article><p>Lead text. The target quote appears here.</p></article>';
+
+    expect(highlightQuote('target quote')).toBe(true);
+
+    const mark = document.querySelector('mark.opc-note-clipper-highlight');
+    expect(mark?.textContent).toBe('target quote');
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: 'center', behavior: 'smooth' });
+  });
+
+  it('returns false when the quote is missing', () => {
+    document.body.innerHTML = '<article><p>Only unrelated page text.</p></article>';
+
+    expect(highlightQuote('missing quote')).toBe(false);
+
+    expect(document.querySelector('.opc-note-clipper-highlight')).toBeNull();
+  });
+
+  it('rejects invalid locate messages without touching the page', () => {
+    document.body.innerHTML = '<article><p>Visible quote.</p></article>';
+
+    expect(handleLocateAnnotationMessage({ type: 'locate-annotation' })).toEqual({ found: false });
+    expect(handleLocateAnnotationMessage({ type: 'other-message', quote: 'Visible quote.' })).toBeUndefined();
+
+    expect(document.querySelector('.opc-note-clipper-highlight')).toBeNull();
+  });
+
+  it('does not nest highlights when locating the same quote repeatedly', () => {
+    document.body.innerHTML = '<article><p>Repeatable quote in a paragraph.</p></article>';
+
+    expect(highlightQuote('Repeatable quote')).toBe(true);
+    expect(highlightQuote('Repeatable quote')).toBe(true);
+
+    expect(document.querySelectorAll('mark.opc-note-clipper-highlight')).toHaveLength(1);
+    expect(document.querySelector('mark mark')).toBeNull();
   });
 
   it('sends article extraction with the annotation selection message', async () => {

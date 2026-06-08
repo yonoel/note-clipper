@@ -74,7 +74,10 @@ function cloneStorageValue<T>(value: T): T {
   return value === undefined ? value : structuredClone(value);
 }
 
-function setupChromeStorage(initialData: Record<string, unknown> = {}) {
+function setupChromeStorage(
+  initialData: Record<string, unknown> = {},
+  tabs: Partial<typeof chrome.tabs> = {},
+) {
   const data = new Map<string, unknown>(
     Object.entries(initialData).map(([key, value]) => [key, cloneStorageValue(value)]),
   );
@@ -117,6 +120,11 @@ function setupChromeStorage(initialData: Record<string, unknown> = {}) {
           listeners.delete(listener);
         }),
       },
+    },
+    tabs: {
+      query: vi.fn(async () => []),
+      sendMessage: vi.fn(),
+      ...tabs,
     },
   } as unknown as typeof chrome;
 
@@ -623,6 +631,76 @@ describe('SidePanelApp', () => {
 
     expect(getSavedDraft(data).annotations).toHaveLength(0);
     expect(root.querySelectorAll('.annotation')).toHaveLength(0);
+  });
+
+  it('locates an annotation on the active tab and reports success', async () => {
+    const query = vi.fn(async () => [{ id: 123 } as chrome.tabs.Tab]);
+    const sendMessage = vi.fn(async () => ({ found: true }));
+    setupChromeStorage({ [runtimeKey]: selection }, { query, sendMessage });
+    const root = document.querySelector<HTMLElement>('#app')!;
+    await new SidePanelApp(root).mount();
+
+    root.querySelector<HTMLButtonElement>('[data-action="locate"]')!.click();
+    await flushPromises();
+
+    expect(query).toHaveBeenCalledWith({ active: true, currentWindow: true });
+    expect(sendMessage).toHaveBeenCalledWith(123, {
+      type: 'locate-annotation',
+      quote: selection.quote,
+    });
+    expect(root.querySelector('.annotation-status')?.textContent).toBe(
+      'Annotation located on the active page.',
+    );
+  });
+
+  it('reports when there is no active tab for locating an annotation', async () => {
+    const query = vi.fn(async () => []);
+    const sendMessage = vi.fn();
+    setupChromeStorage({ [runtimeKey]: selection }, { query, sendMessage });
+    const root = document.querySelector<HTMLElement>('#app')!;
+    await new SidePanelApp(root).mount();
+
+    root.querySelector<HTMLButtonElement>('[data-action="locate"]')!.click();
+    await flushPromises();
+
+    expect(sendMessage).not.toHaveBeenCalled();
+    expect(root.querySelector('.annotation-status')?.textContent).toBe(
+      'No active tab is available to locate this annotation.',
+    );
+  });
+
+  it('reports when the active tab cannot find the annotation quote', async () => {
+    const query = vi.fn(async () => [{ id: 123 } as chrome.tabs.Tab]);
+    const sendMessage = vi.fn(async () => ({ found: false }));
+    setupChromeStorage({ [runtimeKey]: selection }, { query, sendMessage });
+    const root = document.querySelector<HTMLElement>('#app')!;
+    await new SidePanelApp(root).mount();
+
+    root.querySelector<HTMLButtonElement>('[data-action="locate"]')!.click();
+    await flushPromises();
+
+    expect(root.querySelector('.annotation-status')?.textContent).toBe(
+      'Quote not found on the active page.',
+    );
+    expect(root.querySelector<HTMLButtonElement>('[data-action="delete"]')).not.toBeNull();
+  });
+
+  it('keeps the panel usable when locating an annotation fails', async () => {
+    const query = vi.fn(async () => [{ id: 123 } as chrome.tabs.Tab]);
+    const sendMessage = vi.fn(async () => {
+      throw new Error('Cannot access tab');
+    });
+    setupChromeStorage({ [runtimeKey]: selection }, { query, sendMessage });
+    const root = document.querySelector<HTMLElement>('#app')!;
+    await new SidePanelApp(root).mount();
+
+    root.querySelector<HTMLButtonElement>('[data-action="locate"]')!.click();
+    await flushPromises();
+
+    expect(root.querySelector('.annotation-status')?.textContent).toBe(
+      'Unable to locate the annotation on the active page.',
+    );
+    expect(root.querySelector<HTMLButtonElement>('[data-action="delete"]')).not.toBeNull();
   });
 
   it('exports the current draft and records the exported filename', async () => {
