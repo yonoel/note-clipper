@@ -97,6 +97,15 @@ function getRangeRect(range: Range): DOMRect | undefined {
   return rangeWithRect.getBoundingClientRect?.();
 }
 
+function extractCurrentArticle(): ExtractionResult | undefined {
+  try {
+    return extractArticleFromDocument(document, location.href);
+  } catch (error: unknown) {
+    console.warn('[opc-note-clipper] Article extraction failed:', error);
+    return undefined;
+  }
+}
+
 function showTrigger(selection: Selection): void {
   removeTrigger();
   if (selection.rangeCount === 0) return;
@@ -114,10 +123,13 @@ function showTrigger(selection: Selection): void {
   button.textContent = 'Annotate';
   button.addEventListener('mousedown', (event) => event.preventDefault());
   button.addEventListener('click', () => {
-    const extractionResult = extractArticleFromDocument(document, location.href);
+    const extractionResult = extractCurrentArticle();
     const message: AnnotationSelectionMessage = {
       type: 'annotation-selection',
-      payload: { ...payload, extractionResult },
+      payload: {
+        ...payload,
+        ...(extractionResult ? { extractionResult } : {}),
+      },
     };
     chrome.runtime.sendMessage(message, () => {
       handleRuntimeLastError(chrome.runtime.lastError);

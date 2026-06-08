@@ -1,4 +1,4 @@
-import { buildMarkdown } from '../shared/markdown';
+import { buildMarkdown, type MarkdownBuildOptions } from '../shared/markdown';
 import {
   loadExportDirectoryHandle,
   saveExportDirectoryHandle,
@@ -44,6 +44,7 @@ export async function exportDraft(
   draft: ArticleDraft,
   settings: ExportSettings,
   createdDate: string,
+  options: MarkdownBuildOptions = {},
 ): Promise<string> {
   const handle = await loadExportDirectoryHandle();
   if (!handle) throw new Error('Export directory is not configured.');
@@ -57,7 +58,7 @@ export async function exportDraft(
     domain: draft.metadata.domain,
     url: draft.metadata.url,
   });
-  const markdown = buildMarkdown(draft, settings, createdDate);
+  const markdown = buildMarkdown(draft, settings, createdDate, options);
   const fileHandle = await handle.getFileHandle(filename, { create: true });
   const writable = await fileHandle.createWritable();
   try {

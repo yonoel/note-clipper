@@ -1,6 +1,10 @@
 import { renderFrontmatterValue } from './template';
 import type { ArticleDraft, ExportSettings } from './types';
 
+export interface MarkdownBuildOptions {
+  annotationsOnly?: boolean;
+}
+
 function uniqueTags(tags: string[]): string[] {
   return Array.from(new Set(tags.map((tag) => tag.trim()).filter(Boolean)));
 }
@@ -17,7 +21,12 @@ function annotationToMarkdown(quote: string, note: string): string {
   return `${quoted}\n\n${note.trim() || '_No note text._'}`;
 }
 
-export function buildMarkdown(draft: ArticleDraft, settings: ExportSettings, createdDate: string): string {
+export function buildMarkdown(
+  draft: ArticleDraft,
+  settings: ExportSettings,
+  createdDate: string,
+  options: MarkdownBuildOptions = {},
+): string {
   const tags = uniqueTags([...settings.defaultTags, ...draft.tags]);
   const renderedTags = tags.map(renderTagValue);
   const frontmatter = [
@@ -34,6 +43,10 @@ export function buildMarkdown(draft: ArticleDraft, settings: ExportSettings, cre
     draft.annotations.length === 0
       ? '_No annotations yet._'
       : draft.annotations.map((annotation) => annotationToMarkdown(annotation.quote, annotation.note)).join('\n\n---\n\n');
+
+  if (options.annotationsOnly) {
+    return `${frontmatter.join('\n')}\n\n## My notes\n\n${notes}\n`;
+  }
 
   const original =
     draft.extraction?.status === 'ready' && draft.extraction.markdown.trim()

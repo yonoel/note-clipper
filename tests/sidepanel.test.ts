@@ -25,7 +25,7 @@ const readyExtractionResult = {
   metadata: {
     title: 'Extracted Title',
     url: selection.url,
-    canonicalUrl: 'https://example.com/article',
+    canonicalUrl: 'https://example.com/canonical-article',
     domain: 'example.com',
     byline: 'Example Author',
   },
@@ -115,6 +115,12 @@ function getSavedDraft(data: Map<string, unknown>, url = selection.url): Article
   return cloneStorageValue(draft) as ArticleDraft;
 }
 
+function getSavedDraftByKey(data: Map<string, unknown>, key: string): ArticleDraft {
+  const draft = data.get(key);
+  if (!draft) throw new Error(`Expected draft ${key} to be saved.`);
+  return cloneStorageValue(draft) as ArticleDraft;
+}
+
 describe('SidePanelApp', () => {
   beforeEach(() => {
     vi.useFakeTimers();
@@ -157,7 +163,7 @@ describe('SidePanelApp', () => {
     expect(root.querySelector('blockquote')?.textContent).toBe(selection.quote);
   });
 
-  it('persists valid extraction metadata and content on a new draft', async () => {
+  it('persists valid extraction metadata and content on a new canonical-key draft', async () => {
     const { data } = setupChromeStorage({
       [runtimeKey]: {
         ...selection,
@@ -168,18 +174,26 @@ describe('SidePanelApp', () => {
 
     await new SidePanelApp(root).mount();
 
-    const draft = getSavedDraft(data);
+    const canonicalKey = getDraftKey({
+      url: selection.url,
+      canonicalUrl: readyExtractionResult.metadata.canonicalUrl,
+    });
+    const urlKey = getDraftKey({ url: selection.url });
+    const draft = getSavedDraftByKey(data, canonicalKey);
+    expect(draft.key).toBe(canonicalKey);
     expect(draft.metadata).toEqual(readyExtractionResult.metadata);
     expect(draft.extraction).toEqual(readyExtractionResult.extraction);
+    expect(data.has(urlKey)).toBe(false);
   });
 
-  it('backfills extraction onto an existing draft without losing notes', async () => {
+  it('migrates an existing URL-key draft to the canonical key without losing data', async () => {
     const existingDraft: ArticleDraft = {
       key: getDraftKey({ url: selection.url }),
       metadata: {
         title: 'Original Title',
         url: selection.url,
         domain: 'example.com',
+        canonicalUrl: 'https://example.com/legacy-canonical',
       },
       tags: ['kept'],
       annotations: [
@@ -191,6 +205,7 @@ describe('SidePanelApp', () => {
           updatedAt: '2026-06-08T10:00:00.000Z',
         },
       ],
+      lastExportedFileName: 'Existing Article.md',
       updatedAt: '2026-06-08T10:00:00.000Z',
     };
     const { data } = setupChromeStorage({
@@ -204,9 +219,22 @@ describe('SidePanelApp', () => {
 
     await new SidePanelApp(root).mount();
 
-    const draft = getSavedDraft(data);
-    expect(draft.metadata).toEqual(readyExtractionResult.metadata);
+    const canonicalKey = getDraftKey({
+      url: selection.url,
+      canonicalUrl: readyExtractionResult.metadata.canonicalUrl,
+    });
+    const draft = getSavedDraftByKey(data, canonicalKey);
+    expect(draft.key).toBe(canonicalKey);
+    expect(data.has(existingDraft.key)).toBe(false);
+    expect(draft.metadata).toEqual({
+      title: 'Original Title',
+      url: selection.url,
+      domain: 'example.com',
+      canonicalUrl: 'https://example.com/legacy-canonical',
+      byline: 'Example Author',
+    });
     expect(draft.extraction).toEqual(readyExtractionResult.extraction);
+    expect(draft.lastExportedFileName).toBe('Existing Article.md');
     expect(draft.tags).toEqual(['kept']);
     expect(draft.annotations).toHaveLength(2);
     expect(draft.annotations[0]).toMatchObject({
@@ -218,6 +246,44 @@ describe('SidePanelApp', () => {
       quote: selection.quote,
       note: '',
     });
+  });
+
+  it('backfills extraction without overwriting existing title url or domain', async () => {
+    const existingDraft: ArticleDraft = {
+      key: getDraftKey({
+        url: selection.url,
+        canonicalUrl: readyExtractionResult.metadata.canonicalUrl,
+      }),
+      metadata: {
+        title: 'User Edited Title',
+        url: selection.url,
+        domain: 'saved.example.com',
+      },
+      tags: [],
+      annotations: [],
+      updatedAt: '2026-06-08T10:00:00.000Z',
+    };
+    const { data } = setupChromeStorage({
+      [runtimeKey]: {
+        ...selection,
+        extractionResult: readyExtractionResult,
+      },
+      [existingDraft.key]: existingDraft,
+    });
+    const root = document.querySelector<HTMLElement>('#app')!;
+
+    await new SidePanelApp(root).mount();
+
+    const draft = getSavedDraftByKey(data, existingDraft.key);
+    expect(draft.metadata).toEqual({
+      title: 'User Edited Title',
+      url: selection.url,
+      domain: 'saved.example.com',
+      canonicalUrl: 'https://example.com/canonical-article',
+      byline: 'Example Author',
+    });
+    expect(draft.extraction).toEqual(readyExtractionResult.extraction);
+    expect(draft.annotations).toHaveLength(1);
   });
 
   it('ignores malformed extraction payloads while consuming the annotation', async () => {
@@ -265,6 +331,47 @@ describe('SidePanelApp', () => {
 
     expect(root.querySelector('.extraction-warning')?.textContent).toBe(
       'Article extraction is weak: Extracted article content is too short.',
+    );
+  });
+
+  it('blocks weak extraction export until annotations-only fallback is enabled', async () => {
+    setupChromeStorage({
+      [runtimeKey]: {
+        ...selection,
+        extractionResult: weakExtractionResult,
+      },
+    });
+    const root = document.querySelector<HTMLElement>('#app')!;
+    await new SidePanelApp(root).mount();
+
+    root.querySelector<HTMLButtonElement>('[data-action="export"]')!.click();
+    await flushPromises();
+
+    expect(exportDraft).not.toHaveBeenCalled();
+    expect(root.querySelector('.export-status')?.textContent).toBe(
+      'Article extraction is weak. Enable annotations-only export to continue.',
+    );
+
+    root.querySelector<HTMLInputElement>('[data-action="annotations-only"]')!.checked = true;
+    root
+      .querySelector<HTMLInputElement>('[data-action="annotations-only"]')!
+      .dispatchEvent(new Event('change', { bubbles: true }));
+    vi.mocked(exportDraft).mockResolvedValueOnce('Example Article.md');
+
+    root.querySelector<HTMLButtonElement>('[data-action="export"]')!.click();
+    await flushPromises();
+    await flushPromises();
+
+    expect(exportDraft).toHaveBeenCalledWith(
+      expect.objectContaining({
+        extraction: expect.objectContaining({ status: 'weak' }),
+      }),
+      expect.objectContaining({ filenameTemplate: '{{title}}.md' }),
+      expect.any(String),
+      { annotationsOnly: true },
+    );
+    expect(root.querySelector('.export-status')?.textContent).toBe(
+      'Exported Example Article.md',
     );
   });
 
@@ -357,6 +464,7 @@ describe('SidePanelApp', () => {
       expect.objectContaining({ key: draft.key }),
       expect.objectContaining({ filenameTemplate: '{{title}}.md' }),
       '2026-06-08',
+      { annotationsOnly: false },
     );
     expect(draft.lastExportedFileName).toBe('Example Article.md');
     expect(root.querySelector('.export-status')?.textContent).toBe(
@@ -493,5 +601,108 @@ describe('SidePanelApp', () => {
     expect(root.innerHTML).not.toContain('<script');
     expect(root.innerHTML).not.toContain('<img');
     expect(root.innerHTML).not.toContain('<svg');
+  });
+
+  it('strips extra extraction fields and derives domain from the metadata URL', async () => {
+    const { data } = setupChromeStorage({
+      [runtimeKey]: {
+        ...selection,
+        extractionResult: {
+          extraRoot: 'drop-me',
+          metadata: {
+            title: 'Clean Extract',
+            url: 'https://example.com/article',
+            canonicalUrl: 'https://example.com/canonical',
+            domain: 'attacker.test',
+            byline: 'Clean Author',
+            extraMetadata: 'drop-me',
+          },
+          extraction: {
+            status: 'ready',
+            markdown: 'Clean body.',
+            textLength: 11,
+            reason: undefined,
+            extraExtraction: 'drop-me',
+          },
+        },
+      },
+    });
+    const root = document.querySelector<HTMLElement>('#app')!;
+
+    await new SidePanelApp(root).mount();
+
+    const draft = getSavedDraftByKey(
+      data,
+      getDraftKey({
+        url: selection.url,
+        canonicalUrl: 'https://example.com/canonical',
+      }),
+    );
+    expect(draft.metadata).toEqual({
+      title: 'Clean Extract',
+      url: 'https://example.com/article',
+      canonicalUrl: 'https://example.com/canonical',
+      domain: 'example.com',
+      byline: 'Clean Author',
+    });
+    expect(draft.extraction).toEqual({
+      status: 'ready',
+      markdown: 'Clean body.',
+      textLength: 11,
+    });
+  });
+
+  it('ignores oversized extraction payloads while saving the annotation', async () => {
+    const { data } = setupChromeStorage({
+      [runtimeKey]: {
+        ...selection,
+        extractionResult: {
+          metadata: {
+            title: 'Oversized Extract',
+            url: selection.url,
+            domain: 'example.com',
+          },
+          extraction: {
+            status: 'ready',
+            markdown: 'x'.repeat(1_000_001),
+            textLength: 1_000_001,
+          },
+        },
+      },
+    });
+    const root = document.querySelector<HTMLElement>('#app')!;
+
+    await new SidePanelApp(root).mount();
+
+    const draft = getSavedDraft(data);
+    expect(draft.annotations).toHaveLength(1);
+    expect(draft.extraction).toBeUndefined();
+  });
+
+  it('ignores extraction whose metadata URL does not match the selection URL', async () => {
+    const { data } = setupChromeStorage({
+      [runtimeKey]: {
+        ...selection,
+        extractionResult: {
+          metadata: {
+            title: 'Other Page',
+            url: 'https://other.example/article',
+            domain: 'other.example',
+          },
+          extraction: {
+            status: 'ready',
+            markdown: 'Other body.',
+            textLength: 11,
+          },
+        },
+      },
+    });
+    const root = document.querySelector<HTMLElement>('#app')!;
+
+    await new SidePanelApp(root).mount();
+
+    const draft = getSavedDraft(data);
+    expect(draft.annotations).toHaveLength(1);
+    expect(draft.extraction).toBeUndefined();
   });
 });

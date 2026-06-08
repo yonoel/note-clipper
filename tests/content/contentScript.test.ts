@@ -161,4 +161,54 @@ describe('content script selection trigger', () => {
       expect.any(Function),
     );
   });
+
+  it('still sends the annotation selection when extraction throws', async () => {
+    document.title = 'Extraction Error Article';
+    document.body.innerHTML = `
+      <article>
+        <p>Lead before <strong>selected quote</strong> and trailing context.</p>
+      </article>
+    `;
+    const sendMessage = vi.fn((_message, callback?: () => void) => callback?.());
+    globalThis.chrome = {
+      runtime: {
+        sendMessage,
+        lastError: undefined,
+      },
+    } as unknown as typeof chrome;
+    vi.stubGlobal('innerWidth', 1024);
+    vi.stubGlobal('innerHeight', 768);
+    vi.spyOn(document, 'cloneNode').mockImplementation(() => {
+      throw new Error('clone failed');
+    });
+
+    const selectedText = document.querySelector('strong')?.firstChild;
+    if (!selectedText) throw new Error('Missing selected text node');
+    const range = document.createRange();
+    range.selectNodeContents(selectedText);
+    range.getBoundingClientRect = () => new DOMRect(20, 20, 120, 20);
+
+    const selection = window.getSelection();
+    if (!selection) throw new Error('Missing window selection');
+    selection.removeAllRanges();
+    selection.addRange(range);
+    document.dispatchEvent(new Event('selectionchange'));
+
+    await new Promise((resolve) => window.setTimeout(resolve, 0));
+    document.querySelector<HTMLButtonElement>('#opc-note-clipper-trigger')?.click();
+
+    expect(sendMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'annotation-selection',
+        payload: {
+          quote: 'selected quote',
+          url: window.location.href,
+          title: 'Extraction Error Article',
+          prefix: 'Lead before',
+          suffix: 'and trailing context.',
+        },
+      }),
+      expect.any(Function),
+    );
+  });
 });

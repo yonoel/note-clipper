@@ -113,6 +113,32 @@ describe('exportDraft', () => {
     expect(directory.abort).not.toHaveBeenCalled();
   });
 
+  it('writes annotations-only Markdown when requested', async () => {
+    const directory = createDirectoryHandle();
+    vi.mocked(loadExportDirectoryHandle).mockResolvedValue(directory.handle);
+
+    await exportDraft(
+      {
+        ...draft,
+        extraction: {
+          status: 'weak',
+          markdown: 'Weak original text.',
+          textLength: 19,
+          reason: 'Too short.',
+        },
+      },
+      settings,
+      '2026-06-08',
+      { annotationsOnly: true },
+    );
+
+    const markdown = directory.write.mock.calls[0]?.[0] as string;
+    expect(markdown).toContain('## My notes');
+    expect(markdown).toContain('> Important quote');
+    expect(markdown).not.toContain('## Original article');
+    expect(markdown).not.toContain('Weak original text.');
+  });
+
   it('aborts the writable stream and preserves the write error when writing fails', async () => {
     const writeError = new Error('disk full');
     const directory = createDirectoryHandle({

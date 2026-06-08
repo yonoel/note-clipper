@@ -42,6 +42,18 @@ describe('buildMarkdown', () => {
     expect(markdown).toContain('Original article body.');
   });
 
+  it('can render annotations only without an original article section', () => {
+    const markdown = buildMarkdown(draft, settings, '2026-06-08', {
+      annotationsOnly: true,
+    });
+
+    expect(markdown).toContain('## My notes');
+    expect(markdown).toContain('> Important quote');
+    expect(markdown).toContain('My note');
+    expect(markdown).not.toContain('## Original article');
+    expect(markdown).not.toContain('Original article body.');
+  });
+
   it('merges default and draft tags', () => {
     const markdown = buildMarkdown(draft, settings, '2026-06-08');
     expect(markdown).toContain('tags: [webclip, reading]');
