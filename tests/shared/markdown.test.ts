@@ -59,6 +59,23 @@ describe('buildMarkdown', () => {
     expect(markdown).toContain('tags: [webclip, reading]');
   });
 
+  it('renders only configured frontmatter fields', () => {
+    const markdown = buildMarkdown(
+      draft,
+      {
+        ...settings,
+        frontmatterFields: ['title', 'source', 'tags'],
+      },
+      '2026-06-08',
+    );
+
+    expect(markdown).toContain('title: "Test Article"');
+    expect(markdown).toContain('source: "https://example.com/a"');
+    expect(markdown).toContain('tags: [webclip, reading]');
+    expect(markdown).not.toContain('site: ');
+    expect(markdown).not.toContain('created: ');
+  });
+
   it('quotes unsafe tags without raw newlines in the tags frontmatter line', () => {
     const markdown = buildMarkdown(
       {

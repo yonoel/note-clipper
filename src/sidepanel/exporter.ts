@@ -40,6 +40,44 @@ export async function chooseExportDirectory(): Promise<void> {
   await saveExportDirectoryHandle(handle);
 }
 
+function addFilenameSuffix(filename: string, suffix: number): string {
+  const extensionIndex = filename.toLowerCase().endsWith('.md')
+    ? filename.length - '.md'.length
+    : filename.lastIndexOf('.');
+  if (extensionIndex <= 0) return `${filename}-${suffix}`;
+
+  return `${filename.slice(0, extensionIndex)}-${suffix}${filename.slice(extensionIndex)}`;
+}
+
+async function fileExists(
+  handle: FileSystemDirectoryHandle,
+  filename: string,
+): Promise<boolean> {
+  try {
+    await handle.getFileHandle(filename, { create: false });
+    return true;
+  } catch (error: unknown) {
+    if (error instanceof DOMException && error.name === 'NotFoundError') {
+      return false;
+    }
+    throw error;
+  }
+}
+
+async function getAvailableFilename(
+  handle: FileSystemDirectoryHandle,
+  filename: string,
+): Promise<string> {
+  if (!(await fileExists(handle, filename))) return filename;
+
+  for (let suffix = 1; suffix <= 999; suffix += 1) {
+    const candidate = addFilenameSuffix(filename, suffix);
+    if (!(await fileExists(handle, candidate))) return candidate;
+  }
+
+  throw new Error('Unable to find an available export filename.');
+}
+
 export async function exportDraft(
   draft: ArticleDraft,
   settings: ExportSettings,
@@ -52,12 +90,13 @@ export async function exportDraft(
     throw new Error('Export directory write permission was not granted.');
   }
 
-  const filename = renderFilenameTemplate(settings.filenameTemplate, {
+  const requestedFilename = renderFilenameTemplate(settings.filenameTemplate, {
     title: draft.metadata.title,
     date: createdDate,
     domain: draft.metadata.domain,
     url: draft.metadata.url,
   });
+  const filename = await getAvailableFilename(handle, requestedFilename);
   const markdown = buildMarkdown(draft, settings, createdDate, options);
   const fileHandle = await handle.getFileHandle(filename, { create: true });
   const writable = await fileHandle.createWritable();

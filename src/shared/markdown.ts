@@ -29,13 +29,16 @@ export function buildMarkdown(
 ): string {
   const tags = uniqueTags([...settings.defaultTags, ...draft.tags]);
   const renderedTags = tags.map(renderTagValue);
+  const frontmatterValues = {
+    title: `title: ${renderFrontmatterValue(draft.metadata.title)}`,
+    source: `source: ${renderFrontmatterValue(draft.metadata.url)}`,
+    site: `site: ${renderFrontmatterValue(draft.metadata.domain)}`,
+    created: `created: ${renderFrontmatterValue(createdDate)}`,
+    tags: `tags: [${renderedTags.join(', ')}]`,
+  };
   const frontmatter = [
     '---',
-    `title: ${renderFrontmatterValue(draft.metadata.title)}`,
-    `source: ${renderFrontmatterValue(draft.metadata.url)}`,
-    `site: ${renderFrontmatterValue(draft.metadata.domain)}`,
-    `created: ${renderFrontmatterValue(createdDate)}`,
-    `tags: [${renderedTags.join(', ')}]`,
+    ...settings.frontmatterFields.map((field) => frontmatterValues[field]),
     '---',
   ];
 

@@ -37,18 +37,27 @@ const settings: ExportSettings = {
 function createDirectoryHandle({
   queryPermission = 'granted',
   requestPermission = 'granted',
+  existingFilenames = [],
   write = vi.fn(),
   close = vi.fn(async () => undefined),
   abort = vi.fn(async () => undefined),
 }: {
   queryPermission?: PermissionState;
   requestPermission?: PermissionState;
+  existingFilenames?: string[];
   write?: ReturnType<typeof vi.fn>;
   close?: ReturnType<typeof vi.fn>;
   abort?: ReturnType<typeof vi.fn>;
 } = {}) {
+  const filenames = new Set(existingFilenames);
   const createWritable = vi.fn(async () => ({ write, close, abort }));
-  const getFileHandle = vi.fn(async () => ({ createWritable }));
+  const getFileHandle = vi.fn(async (filename: string, options?: { create?: boolean }) => {
+    if (!options?.create && !filenames.has(filename)) {
+      throw new DOMException('File not found.', 'NotFoundError');
+    }
+    if (options?.create) filenames.add(filename);
+    return { createWritable };
+  });
   const handle = {
     queryPermission: vi.fn(async () => queryPermission),
     requestPermission: vi.fn(async () => requestPermission),
@@ -111,6 +120,36 @@ describe('exportDraft', () => {
     expect(directory.write).toHaveBeenCalledWith(expect.stringContaining('Remember this'));
     expect(directory.close).toHaveBeenCalledOnce();
     expect(directory.abort).not.toHaveBeenCalled();
+  });
+
+  it('uses a deterministic suffix instead of overwriting an existing file', async () => {
+    const directory = createDirectoryHandle({
+      existingFilenames: [
+        '2026-06-08-Example Article.md',
+        '2026-06-08-Example Article-1.md',
+      ],
+    });
+    vi.mocked(loadExportDirectoryHandle).mockResolvedValue(directory.handle);
+
+    const filename = await exportDraft(draft, settings, '2026-06-08');
+
+    expect(filename).toBe('2026-06-08-Example Article-2.md');
+    expect(directory.getFileHandle).toHaveBeenCalledWith(
+      '2026-06-08-Example Article.md',
+      { create: false },
+    );
+    expect(directory.getFileHandle).toHaveBeenCalledWith(
+      '2026-06-08-Example Article-1.md',
+      { create: false },
+    );
+    expect(directory.getFileHandle).toHaveBeenCalledWith(
+      '2026-06-08-Example Article-2.md',
+      { create: false },
+    );
+    expect(directory.getFileHandle).toHaveBeenLastCalledWith(
+      '2026-06-08-Example Article-2.md',
+      { create: true },
+    );
   });
 
   it('writes annotations-only Markdown when requested', async () => {

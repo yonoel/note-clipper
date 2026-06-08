@@ -754,6 +754,72 @@ describe('SidePanelApp', () => {
     );
   });
 
+  it('exports the latest typed note before the debounce save fires', async () => {
+    vi.setSystemTime(new Date('2026-06-08T12:00:00.000Z'));
+    vi.mocked(exportDraft).mockResolvedValueOnce('Example Article.md');
+    setupChromeStorage({ [runtimeKey]: selection });
+    const root = document.querySelector<HTMLElement>('#app')!;
+    await new SidePanelApp(root).mount();
+
+    const textarea = root.querySelector<HTMLTextAreaElement>('textarea')!;
+    textarea.value = 'Immediate note';
+    textarea.dispatchEvent(new InputEvent('input', { bubbles: true }));
+    root.querySelector<HTMLButtonElement>('[data-action="export"]')!.click();
+    await flushPromises();
+    await flushPromises();
+
+    expect(exportDraft).toHaveBeenCalledWith(
+      expect.objectContaining({
+        annotations: [expect.objectContaining({ note: 'Immediate note' })],
+      }),
+      expect.any(Object),
+      '2026-06-08',
+      { annotationsOnly: false },
+    );
+  });
+
+  it('edits export settings and uses them immediately on export', async () => {
+    vi.setSystemTime(new Date('2026-06-08T12:00:00.000Z'));
+    vi.mocked(exportDraft).mockResolvedValueOnce('example.com-Example Article.md');
+    const { data } = setupChromeStorage({ [runtimeKey]: selection });
+    const root = document.querySelector<HTMLElement>('#app')!;
+    await new SidePanelApp(root).mount();
+
+    const filenameTemplate = root.querySelector<HTMLInputElement>(
+      '[data-setting="filename-template"]',
+    )!;
+    const defaultTags = root.querySelector<HTMLInputElement>(
+      '[data-setting="default-tags"]',
+    )!;
+    filenameTemplate.value = '{{domain}}-{{title}}';
+    filenameTemplate.dispatchEvent(new InputEvent('input', { bubbles: true }));
+    defaultTags.value = 'webclip, research';
+    defaultTags.dispatchEvent(new InputEvent('input', { bubbles: true }));
+    for (const checkbox of root.querySelectorAll<HTMLInputElement>(
+      '[data-setting="frontmatter-field"]',
+    )) {
+      checkbox.checked = checkbox.value === 'title' || checkbox.value === 'tags';
+      checkbox.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+
+    root.querySelector<HTMLButtonElement>('[data-action="export"]')!.click();
+    await flushPromises();
+    await flushPromises();
+
+    const expectedSettings = {
+      filenameTemplate: '{{domain}}-{{title}}',
+      defaultTags: ['webclip', 'research'],
+      frontmatterFields: ['title', 'tags'],
+    };
+    expect(exportDraft).toHaveBeenCalledWith(
+      expect.any(Object),
+      expectedSettings,
+      '2026-06-08',
+      { annotationsOnly: false },
+    );
+    expect(data.get('settings:export')).toEqual(expectedSettings);
+  });
+
   it('saves the draft captured at export click time when a new selection arrives during export', async () => {
     vi.setSystemTime(new Date('2026-06-08T12:00:00.000Z'));
     let resolveExport!: (filename: string) => void;

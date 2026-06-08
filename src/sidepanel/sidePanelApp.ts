@@ -1,6 +1,12 @@
-import { ChromeDraftRepository } from '../shared/storage';
+import { ChromeDraftRepository, DEFAULT_EXPORT_SETTINGS } from '../shared/storage';
 import type { ExtractionResult } from '../shared/extraction';
-import type { Annotation, ArticleDraft, ArticleExtraction, ArticleMetadata } from '../shared/types';
+import type {
+  Annotation,
+  ArticleDraft,
+  ArticleExtraction,
+  ArticleMetadata,
+  ExportSettings,
+} from '../shared/types';
 import { getDraftKey, normalizeUrl } from '../shared/url';
 import { chooseExportDirectory, exportDraft } from './exporter';
 
@@ -16,6 +22,13 @@ const MAX_REASON_LENGTH = 1_000;
 const MAX_MARKDOWN_LENGTH = 1_000_000;
 const MAX_LOCATE_QUOTE_LENGTH = 5_000;
 const MAX_LOCATE_CONTEXT_LENGTH = 2_000;
+const FRONTMATTER_FIELDS: ExportSettings['frontmatterFields'] = [
+  'title',
+  'source',
+  'site',
+  'created',
+  'tags',
+];
 
 interface SelectionPayload {
   quote: string;
@@ -210,6 +223,7 @@ function shouldReplaceExtraction(
 export class SidePanelApp {
   private draft?: ArticleDraft;
   private statusMessage?: string;
+  private exportSettings: ExportSettings = DEFAULT_EXPORT_SETTINGS;
   private annotationsOnlyExport = false;
   private annotationsOnlyDraftKey?: string;
   private readonly noteSaveTimers = new Map<string, number>();
@@ -236,6 +250,7 @@ export class SidePanelApp {
     chrome.storage.onChanged.addListener(this.handleStorageChanged);
 
     try {
+      this.exportSettings = await this.repository.loadSettings();
       await this.consumeLastSelection();
     } catch (error: unknown) {
       this.reportError('Unable to load the latest annotation.', error);
@@ -330,6 +345,17 @@ export class SidePanelApp {
     this.render();
   }
 
+  private updateExportSettings(
+    nextSettings: ExportSettings,
+    status?: HTMLElement,
+  ): void {
+    this.exportSettings = nextSettings;
+    void this.repository.saveSettings(nextSettings).catch((error: unknown) => {
+      console.error('[opc-note-clipper] Unable to save export settings.', error);
+      if (status) status.textContent = 'Unable to save export settings.';
+    });
+  }
+
   private render(): void {
     this.root.replaceChildren();
 
@@ -393,6 +419,20 @@ export class SidePanelApp {
     const exportSection = document.createElement('section');
     exportSection.className = 'export-actions';
     exportSection.innerHTML = `
+      <fieldset class="export-settings">
+        <legend>Export settings</legend>
+        <label>
+          Filename template
+          <input type="text" data-setting="filename-template" />
+        </label>
+        <label>
+          Default tags
+          <input type="text" data-setting="default-tags" />
+        </label>
+        <fieldset class="frontmatter-fields">
+          <legend>Frontmatter fields</legend>
+        </fieldset>
+      </fieldset>
       <button type="button" data-action="choose-directory">Choose export directory</button>
       <label class="annotations-only-export" hidden>
         <input type="checkbox" data-action="annotations-only" />
@@ -405,6 +445,57 @@ export class SidePanelApp {
 
     const status =
       exportSection.querySelector<HTMLParagraphElement>('.export-status')!;
+    const filenameTemplateInput = exportSection.querySelector<HTMLInputElement>(
+      '[data-setting="filename-template"]',
+    )!;
+    const defaultTagsInput = exportSection.querySelector<HTMLInputElement>(
+      '[data-setting="default-tags"]',
+    )!;
+    const frontmatterFields = exportSection.querySelector<HTMLFieldSetElement>(
+      '.frontmatter-fields',
+    )!;
+    filenameTemplateInput.value = this.exportSettings.filenameTemplate;
+    defaultTagsInput.value = this.exportSettings.defaultTags.join(', ');
+
+    for (const field of FRONTMATTER_FIELDS) {
+      const label = document.createElement('label');
+      const checkbox = document.createElement('input');
+      checkbox.type = 'checkbox';
+      checkbox.dataset.setting = 'frontmatter-field';
+      checkbox.value = field;
+      checkbox.checked = this.exportSettings.frontmatterFields.includes(field);
+      label.append(checkbox, ` ${field}`);
+      frontmatterFields.append(label);
+    }
+
+    const readSettings = (): ExportSettings => ({
+      filenameTemplate:
+        filenameTemplateInput.value.trim() || DEFAULT_EXPORT_SETTINGS.filenameTemplate,
+      defaultTags: defaultTagsInput.value
+        .split(',')
+        .map((tag) => tag.trim())
+        .filter(Boolean),
+      frontmatterFields: FRONTMATTER_FIELDS.filter((field) =>
+        Array.from(
+          exportSection.querySelectorAll<HTMLInputElement>(
+            '[data-setting="frontmatter-field"]',
+          ),
+        ).some((checkbox) => checkbox.value === field && checkbox.checked),
+      ),
+    });
+    const handleSettingsChanged = (): void => {
+      const nextSettings = readSettings();
+      this.updateExportSettings(nextSettings, status);
+      status.textContent = '';
+    };
+    filenameTemplateInput.addEventListener('input', handleSettingsChanged);
+    defaultTagsInput.addEventListener('input', handleSettingsChanged);
+    for (const checkbox of exportSection.querySelectorAll<HTMLInputElement>(
+      '[data-setting="frontmatter-field"]',
+    )) {
+      checkbox.addEventListener('change', handleSettingsChanged);
+    }
+
     const annotationsOnlyLabel = exportSection.querySelector<HTMLLabelElement>(
       '.annotations-only-export',
     )!;
@@ -446,10 +537,9 @@ export class SidePanelApp {
             status.textContent = `Article extraction is ${draft.extraction!.status}. Enable annotations-only export to continue.`;
             return;
           }
-          const settings = await this.repository.loadSettings();
           const filename = await exportDraft(
             draft,
-            settings,
+            this.exportSettings,
             new Date().toISOString().slice(0, 10),
             { annotationsOnly },
           );
@@ -485,6 +575,10 @@ export class SidePanelApp {
     textarea.setAttribute('aria-label', 'Annotation note');
     textarea.value = annotation.note;
     textarea.addEventListener('input', () => {
+      annotation.note = textarea.value;
+      annotation.updatedAt = nowIso();
+      if (this.draft) this.draft.updatedAt = nowIso();
+
       const existingTimer = this.noteSaveTimers.get(annotation.id);
       if (existingTimer !== undefined) {
         window.clearTimeout(existingTimer);
