@@ -162,7 +162,7 @@ describe('content script selection trigger', () => {
     );
   });
 
-  it('still sends the annotation selection when extraction throws', async () => {
+  it('sends a failed extraction result when extraction throws', async () => {
     document.title = 'Extraction Error Article';
     document.body.innerHTML = `
       <article>
@@ -200,13 +200,26 @@ describe('content script selection trigger', () => {
     expect(sendMessage).toHaveBeenCalledWith(
       expect.objectContaining({
         type: 'annotation-selection',
-        payload: {
+        payload: expect.objectContaining({
           quote: 'selected quote',
           url: window.location.href,
           title: 'Extraction Error Article',
           prefix: 'Lead before',
           suffix: 'and trailing context.',
-        },
+          extractionResult: {
+            metadata: {
+              title: 'Extraction Error Article',
+              url: window.location.href,
+              domain: window.location.hostname,
+            },
+            extraction: {
+              status: 'failed',
+              markdown: '',
+              textLength: 0,
+              reason: 'Article extraction failed.',
+            },
+          },
+        }),
       }),
       expect.any(Function),
     );

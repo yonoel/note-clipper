@@ -50,6 +50,20 @@ const weakExtractionResult = {
   },
 };
 
+const failedExtractionResult = {
+  metadata: {
+    title: 'Failed Extracted Title',
+    url: selection.url,
+    domain: 'example.com',
+  },
+  extraction: {
+    status: 'failed',
+    markdown: '',
+    textLength: 0,
+    reason: 'Article extraction failed.',
+  },
+};
+
 async function flushPromises(): Promise<void> {
   await Promise.resolve();
   await Promise.resolve();
@@ -286,6 +300,110 @@ describe('SidePanelApp', () => {
     expect(draft.annotations).toHaveLength(1);
   });
 
+  it('merges URL-key draft into canonical draft when both exist', async () => {
+    vi.setSystemTime(new Date('2026-06-08T12:00:00.000Z'));
+    const canonicalKey = getDraftKey({
+      url: selection.url,
+      canonicalUrl: readyExtractionResult.metadata.canonicalUrl,
+    });
+    const urlKey = getDraftKey({ url: selection.url });
+    const canonicalDraft: ArticleDraft = {
+      key: canonicalKey,
+      metadata: {
+        title: 'Canonical Title',
+        url: readyExtractionResult.metadata.canonicalUrl!,
+        domain: 'example.com',
+        canonicalUrl: readyExtractionResult.metadata.canonicalUrl,
+      },
+      tags: ['canonical', 'shared'],
+      annotations: [
+        {
+          id: 'canonical-annotation',
+          quote: 'Canonical quote',
+          note: 'Canonical note',
+          createdAt: '2026-06-08T09:00:00.000Z',
+          updatedAt: '2026-06-08T09:00:00.000Z',
+        },
+        {
+          id: 'duplicate',
+          quote: 'Canonical duplicate wins',
+          note: 'Canonical duplicate note',
+          createdAt: '2026-06-08T09:01:00.000Z',
+          updatedAt: '2026-06-08T09:01:00.000Z',
+        },
+      ],
+      updatedAt: '2026-06-08T09:00:00.000Z',
+    };
+    const urlDraft: ArticleDraft = {
+      key: urlKey,
+      metadata: {
+        title: 'URL Title',
+        url: selection.url,
+        domain: 'example.com',
+        byline: 'URL Author',
+      },
+      tags: ['shared', 'legacy'],
+      annotations: [
+        {
+          id: 'legacy-annotation',
+          quote: 'Legacy quote',
+          note: 'Legacy note',
+          createdAt: '2026-06-08T10:00:00.000Z',
+          updatedAt: '2026-06-08T10:00:00.000Z',
+        },
+        {
+          id: 'duplicate',
+          quote: 'Legacy duplicate ignored',
+          note: 'Legacy duplicate note',
+          createdAt: '2026-06-08T10:01:00.000Z',
+          updatedAt: '2026-06-08T10:01:00.000Z',
+        },
+      ],
+      extraction: {
+        status: 'weak',
+        markdown: 'Legacy extraction.',
+        textLength: 18,
+        reason: 'Legacy weak extraction.',
+      },
+      lastExportedFileName: 'Legacy Export.md',
+      updatedAt: '2026-06-08T10:00:00.000Z',
+    };
+    const { data } = setupChromeStorage({
+      [runtimeKey]: {
+        ...selection,
+        extractionResult: readyExtractionResult,
+      },
+      [canonicalKey]: canonicalDraft,
+      [urlKey]: urlDraft,
+    });
+    const root = document.querySelector<HTMLElement>('#app')!;
+
+    await new SidePanelApp(root).mount();
+
+    const draft = getSavedDraftByKey(data, canonicalKey);
+    expect(data.has(urlKey)).toBe(false);
+    expect(draft.metadata).toEqual({
+      title: 'Canonical Title',
+      url: readyExtractionResult.metadata.canonicalUrl,
+      domain: 'example.com',
+      canonicalUrl: readyExtractionResult.metadata.canonicalUrl,
+      byline: 'URL Author',
+    });
+    expect(draft.tags).toEqual(['canonical', 'shared', 'legacy']);
+    expect(draft.annotations.map((annotation) => annotation.id)).toEqual([
+      'canonical-annotation',
+      'duplicate',
+      'legacy-annotation',
+      '00000000-0000-4000-8000-000000000001',
+    ]);
+    expect(draft.annotations.find((annotation) => annotation.id === 'duplicate')?.quote).toBe(
+      'Canonical duplicate wins',
+    );
+    expect(draft.extraction).toEqual(urlDraft.extraction);
+    expect(draft.lastExportedFileName).toBe('Legacy Export.md');
+    expect(draft.updatedAt).toBe('2026-06-08T12:00:00.000Z');
+  });
+
   it('ignores malformed extraction payloads while consuming the annotation', async () => {
     const { data } = setupChromeStorage({
       [runtimeKey]: {
@@ -372,6 +490,47 @@ describe('SidePanelApp', () => {
     );
     expect(root.querySelector('.export-status')?.textContent).toBe(
       'Exported Example Article.md',
+    );
+  });
+
+  it('blocks failed extraction export until annotations-only fallback is enabled', async () => {
+    setupChromeStorage({
+      [runtimeKey]: {
+        ...selection,
+        extractionResult: failedExtractionResult,
+      },
+    });
+    const root = document.querySelector<HTMLElement>('#app')!;
+    await new SidePanelApp(root).mount();
+
+    root.querySelector<HTMLButtonElement>('[data-action="export"]')!.click();
+    await flushPromises();
+
+    expect(exportDraft).not.toHaveBeenCalled();
+    expect(root.querySelector('.export-status')?.textContent).toBe(
+      'Article extraction is failed. Enable annotations-only export to continue.',
+    );
+
+    root.querySelector<HTMLInputElement>('[data-action="annotations-only"]')!.checked = true;
+    root
+      .querySelector<HTMLInputElement>('[data-action="annotations-only"]')!
+      .dispatchEvent(new Event('change', { bubbles: true }));
+    vi.mocked(exportDraft).mockResolvedValueOnce('Failed Article.md');
+
+    root.querySelector<HTMLButtonElement>('[data-action="export"]')!.click();
+    await flushPromises();
+    await flushPromises();
+
+    expect(exportDraft).toHaveBeenCalledWith(
+      expect.objectContaining({
+        extraction: expect.objectContaining({ status: 'failed' }),
+      }),
+      expect.objectContaining({ filenameTemplate: '{{title}}.md' }),
+      expect.any(String),
+      { annotationsOnly: true },
+    );
+    expect(root.querySelector('.export-status')?.textContent).toBe(
+      'Exported Failed Article.md',
     );
   });
 
@@ -652,6 +811,50 @@ describe('SidePanelApp', () => {
     });
   });
 
+  it('ignores cross-origin canonical URLs for draft identity and metadata', async () => {
+    const crossOriginCanonical = 'https://evil.example/canonical';
+    const { data } = setupChromeStorage({
+      [runtimeKey]: {
+        ...selection,
+        extractionResult: {
+          metadata: {
+            title: 'Cross Origin Canonical',
+            url: selection.url,
+            canonicalUrl: crossOriginCanonical,
+            domain: 'example.com',
+          },
+          extraction: {
+            status: 'ready',
+            markdown: 'Body.',
+            textLength: 5,
+          },
+        },
+      },
+    });
+    const root = document.querySelector<HTMLElement>('#app')!;
+
+    await new SidePanelApp(root).mount();
+
+    const urlKey = getDraftKey({ url: selection.url });
+    const crossOriginKey = getDraftKey({
+      url: selection.url,
+      canonicalUrl: crossOriginCanonical,
+    });
+    const draft = getSavedDraftByKey(data, urlKey);
+    expect(data.has(crossOriginKey)).toBe(false);
+    expect(draft.key).toBe(urlKey);
+    expect(draft.metadata).toEqual({
+      title: 'Cross Origin Canonical',
+      url: selection.url,
+      domain: 'example.com',
+    });
+    expect(draft.extraction).toEqual({
+      status: 'ready',
+      markdown: 'Body.',
+      textLength: 5,
+    });
+  });
+
   it('ignores oversized extraction payloads while saving the annotation', async () => {
     const { data } = setupChromeStorage({
       [runtimeKey]: {
@@ -677,6 +880,26 @@ describe('SidePanelApp', () => {
     const draft = getSavedDraft(data);
     expect(draft.annotations).toHaveLength(1);
     expect(draft.extraction).toBeUndefined();
+  });
+
+  it('rejects oversized selection payloads without saving a draft', async () => {
+    const { data } = setupChromeStorage({
+      [runtimeKey]: {
+        ...selection,
+        quote: 'q'.repeat(20_001),
+      },
+    });
+    const root = document.querySelector<HTMLElement>('#app')!;
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    await new SidePanelApp(root).mount();
+
+    expect(data.has(runtimeKey)).toBe(false);
+    expect(data.has(getDraftKey({ url: selection.url }))).toBe(false);
+    expect(root.querySelector('.status')?.textContent).toBe(
+      'Unable to load the latest annotation.',
+    );
+    expect(error).toHaveBeenCalled();
   });
 
   it('ignores extraction whose metadata URL does not match the selection URL', async () => {

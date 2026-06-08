@@ -6,6 +6,8 @@ import { chooseExportDirectory, exportDraft } from './exporter';
 
 const LAST_SELECTION_KEY = 'runtime:lastSelection';
 const NOTE_SAVE_DELAY_MS = 300;
+const MAX_QUOTE_LENGTH = 20_000;
+const MAX_CONTEXT_LENGTH = 2_000;
 const MAX_TITLE_LENGTH = 500;
 const MAX_URL_LENGTH = 2_048;
 const MAX_BYLINE_LENGTH = 300;
@@ -38,10 +40,6 @@ function createAnnotation(selection: SelectionPayload): Annotation {
     createdAt,
     updatedAt: createdAt,
   };
-}
-
-function isOptionalString(value: unknown): value is string | undefined {
-  return value === undefined || typeof value === 'string';
 }
 
 function parseUrl(value: unknown, maxLength = MAX_URL_LENGTH): URL | undefined {
@@ -84,6 +82,8 @@ function normalizeExtractionResult(value: unknown, selectionUrl: URL): Extractio
   const metadataUrl = parseUrl(metadataCandidate.url);
   const canonicalUrl = parseUrl(metadataCandidate.canonicalUrl);
   const hasInvalidCanonicalUrl = metadataCandidate.canonicalUrl !== undefined && !canonicalUrl;
+  const sameOriginCanonicalUrl =
+    canonicalUrl && canonicalUrl.origin === selectionUrl.origin ? canonicalUrl : undefined;
   if (
     !isStringWithin(metadataCandidate.title, MAX_TITLE_LENGTH) ||
     !metadataUrl ||
@@ -106,7 +106,7 @@ function normalizeExtractionResult(value: unknown, selectionUrl: URL): Extractio
     metadata: {
       title: metadataCandidate.title,
       url: metadataUrl.href,
-      ...(canonicalUrl ? { canonicalUrl: canonicalUrl.href } : {}),
+      ...(sameOriginCanonicalUrl ? { canonicalUrl: sameOriginCanonicalUrl.href } : {}),
       domain: metadataUrl.hostname,
       ...(metadataCandidate.byline ? { byline: metadataCandidate.byline } : {}),
       ...(metadataCandidate.publishedAt ? { publishedAt: metadataCandidate.publishedAt } : {}),
@@ -132,12 +132,11 @@ function parseSelectionPayload(value: unknown): SelectionPayload | undefined {
   const extractionResult = candidate.extractionResult;
   const selectionUrl = parseUrl(url);
   if (
-    typeof quote !== 'string' ||
-    quote.length === 0 ||
+    !isStringWithin(quote, MAX_QUOTE_LENGTH) ||
     !selectionUrl ||
     !isStringWithin(title, MAX_TITLE_LENGTH) ||
-    !isOptionalString(prefix) ||
-    !isOptionalString(suffix)
+    !isOptionalStringWithin(prefix, MAX_CONTEXT_LENGTH) ||
+    !isOptionalStringWithin(suffix, MAX_CONTEXT_LENGTH)
   ) {
     return undefined;
   }
@@ -158,6 +157,37 @@ function backfillMetadata(existing: ArticleMetadata, extracted: ArticleMetadata)
     ...(existing.canonicalUrl || !extracted.canonicalUrl ? {} : { canonicalUrl: extracted.canonicalUrl }),
     ...(existing.byline || !extracted.byline ? {} : { byline: extracted.byline }),
     ...(existing.publishedAt || !extracted.publishedAt ? {} : { publishedAt: extracted.publishedAt }),
+  };
+}
+
+function uniqueTags(primary: string[], secondary: string[]): string[] {
+  const seen = new Set<string>();
+  const tags: string[] = [];
+  for (const tag of [...primary, ...secondary]) {
+    if (seen.has(tag)) continue;
+    seen.add(tag);
+    tags.push(tag);
+  }
+  return tags;
+}
+
+function mergeDrafts(primary: ArticleDraft, legacy: ArticleDraft): ArticleDraft {
+  const existingAnnotationIds = new Set(primary.annotations.map((annotation) => annotation.id));
+  const legacyAnnotations = legacy.annotations.filter(
+    (annotation) => !existingAnnotationIds.has(annotation.id),
+  );
+  const extraction = primary.extraction ?? legacy.extraction;
+
+  return {
+    ...primary,
+    metadata:
+      primary.extraction || !legacy.extraction
+        ? primary.metadata
+        : backfillMetadata(primary.metadata, legacy.metadata),
+    tags: uniqueTags(primary.tags, legacy.tags),
+    annotations: [...primary.annotations, ...legacyAnnotations],
+    ...(extraction ? { extraction } : { extraction: undefined }),
+    lastExportedFileName: primary.lastExportedFileName ?? legacy.lastExportedFileName,
   };
 }
 
@@ -227,8 +257,11 @@ export class SidePanelApp {
     });
     const urlKey = getDraftKey({ url: selection.url });
     const canonicalDraft = await this.repository.loadDraft(canonicalKey);
-    const urlDraft = canonicalDraft ? undefined : await this.repository.loadDraft(urlKey);
-    const existing = canonicalDraft ?? urlDraft;
+    const urlDraft = canonicalKey === urlKey ? undefined : await this.repository.loadDraft(urlKey);
+    const existing =
+      canonicalDraft && urlDraft
+        ? mergeDrafts(canonicalDraft, urlDraft)
+        : canonicalDraft ?? urlDraft;
     const migratedFromKey = urlDraft && canonicalKey !== urlKey ? urlKey : undefined;
     const annotation = createAnnotation(selection);
     const extracted = selection.extractionResult;

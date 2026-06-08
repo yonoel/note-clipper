@@ -97,12 +97,26 @@ function getRangeRect(range: Range): DOMRect | undefined {
   return rangeWithRect.getBoundingClientRect?.();
 }
 
-function extractCurrentArticle(): ExtractionResult | undefined {
+function extractCurrentArticle(): ExtractionResult {
   try {
     return extractArticleFromDocument(document, location.href);
   } catch (error: unknown) {
     console.warn('[opc-note-clipper] Article extraction failed:', error);
-    return undefined;
+    const url = location.href;
+    const domain = location.hostname;
+    return {
+      metadata: {
+        title: document.title || domain || url,
+        url,
+        domain,
+      },
+      extraction: {
+        status: 'failed',
+        markdown: '',
+        textLength: 0,
+        reason: 'Article extraction failed.',
+      },
+    };
   }
 }
 
@@ -126,10 +140,7 @@ function showTrigger(selection: Selection): void {
     const extractionResult = extractCurrentArticle();
     const message: AnnotationSelectionMessage = {
       type: 'annotation-selection',
-      payload: {
-        ...payload,
-        ...(extractionResult ? { extractionResult } : {}),
-      },
+      payload: { ...payload, extractionResult },
     };
     chrome.runtime.sendMessage(message, () => {
       handleRuntimeLastError(chrome.runtime.lastError);
