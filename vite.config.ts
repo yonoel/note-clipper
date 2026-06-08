@@ -1,7 +1,20 @@
+import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { defineConfig } from 'vite';
 
 export default defineConfig({
+  plugins: [
+    {
+      name: 'emit-content-styles',
+      generateBundle() {
+        this.emitFile({
+          type: 'asset',
+          fileName: 'assets/contentStyles.css',
+          source: readFileSync(resolve(__dirname, 'src/content/contentStyles.css'), 'utf8'),
+        });
+      },
+    },
+  ],
   build: {
     emptyOutDir: true,
     outDir: 'dist',
