@@ -5,6 +5,10 @@ function uniqueTags(tags: string[]): string[] {
   return Array.from(new Set(tags.map((tag) => tag.trim()).filter(Boolean)));
 }
 
+function renderTagValue(tag: string): string {
+  return /^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(tag) ? tag : renderFrontmatterValue(tag);
+}
+
 function annotationToMarkdown(quote: string, note: string): string {
   const quoted = quote
     .split('\n')
@@ -15,13 +19,14 @@ function annotationToMarkdown(quote: string, note: string): string {
 
 export function buildMarkdown(draft: ArticleDraft, settings: ExportSettings, createdDate: string): string {
   const tags = uniqueTags([...settings.defaultTags, ...draft.tags]);
+  const renderedTags = tags.map(renderTagValue);
   const frontmatter = [
     '---',
     `title: ${renderFrontmatterValue(draft.metadata.title)}`,
     `source: ${renderFrontmatterValue(draft.metadata.url)}`,
     `site: ${renderFrontmatterValue(draft.metadata.domain)}`,
     `created: ${renderFrontmatterValue(createdDate)}`,
-    `tags: [${tags.join(', ')}]`,
+    `tags: [${renderedTags.join(', ')}]`,
     '---',
   ];
 

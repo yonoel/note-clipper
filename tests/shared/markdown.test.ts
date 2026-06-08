@@ -46,4 +46,38 @@ describe('buildMarkdown', () => {
     const markdown = buildMarkdown(draft, settings, '2026-06-08');
     expect(markdown).toContain('tags: [webclip, reading]');
   });
+
+  it('quotes unsafe tags without raw newlines in the tags frontmatter line', () => {
+    const markdown = buildMarkdown(
+      {
+        ...draft,
+        tags: ['needs,comma', 'line\nbreak', 'quote"tag'],
+      },
+      {
+        ...settings,
+        defaultTags: ['webclip'],
+      },
+      '2026-06-08',
+    );
+
+    const tagsLine = markdown.split('\n').find((line) => line.startsWith('tags: '));
+    expect(tagsLine).toBe('tags: [webclip, "needs,comma", "line\\nbreak", "quote\\"tag"]');
+    expect(markdown).not.toContain('line\nbreak');
+  });
+
+  it('trims and dedupes duplicate whitespace tags', () => {
+    const markdown = buildMarkdown(
+      {
+        ...draft,
+        tags: [' reading ', 'ideas', 'ideas ', ' webclip '],
+      },
+      {
+        ...settings,
+        defaultTags: [' webclip ', 'reading'],
+      },
+      '2026-06-08',
+    );
+
+    expect(markdown).toContain('tags: [webclip, reading, ideas]');
+  });
 });
