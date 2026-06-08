@@ -1,0 +1,49 @@
+import { describe, expect, it } from 'vitest';
+import { buildMarkdown } from '../../src/shared/markdown';
+import type { ArticleDraft, ExportSettings } from '../../src/shared/types';
+
+const draft: ArticleDraft = {
+  key: 'draft:https://example.com/a',
+  metadata: {
+    title: 'Test Article',
+    url: 'https://example.com/a',
+    domain: 'example.com',
+  },
+  tags: ['reading'],
+  annotations: [
+    {
+      id: 'a1',
+      quote: 'Important quote',
+      note: 'My note',
+      createdAt: '2026-06-08T10:00:00.000Z',
+      updatedAt: '2026-06-08T10:00:00.000Z',
+    },
+  ],
+  extraction: {
+    status: 'ready',
+    markdown: 'Original article body.',
+    textLength: 22,
+  },
+  updatedAt: '2026-06-08T10:00:00.000Z',
+};
+
+const settings: ExportSettings = {
+  filenameTemplate: '{{title}}.md',
+  defaultTags: ['webclip'],
+  frontmatterFields: ['title', 'source', 'site', 'created', 'tags'],
+};
+
+describe('buildMarkdown', () => {
+  it('puts notes before original article', () => {
+    const markdown = buildMarkdown(draft, settings, '2026-06-08');
+    expect(markdown.indexOf('## My notes')).toBeLessThan(markdown.indexOf('## Original article'));
+    expect(markdown).toContain('> Important quote');
+    expect(markdown).toContain('My note');
+    expect(markdown).toContain('Original article body.');
+  });
+
+  it('merges default and draft tags', () => {
+    const markdown = buildMarkdown(draft, settings, '2026-06-08');
+    expect(markdown).toContain('tags: [webclip, reading]');
+  });
+});
