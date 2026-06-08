@@ -2,10 +2,16 @@ const TRACKING_PARAMS = new Set([
   'utm_source',
   'utm_medium',
   'utm_campaign',
+  'utm_id',
   'utm_term',
   'utm_content',
   'fbclid',
   'gclid',
+  'msclkid',
+  'dclid',
+  'mc_cid',
+  'mc_eid',
+  'igshid',
 ]);
 
 export function normalizeUrl(input: string): string {

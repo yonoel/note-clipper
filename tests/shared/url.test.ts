@@ -11,6 +11,14 @@ describe('normalizeUrl', () => {
       'https://example.com/read?article=42&page=1',
     );
   });
+
+  it('removes tracking params case-insensitively', () => {
+    expect(normalizeUrl('https://example.com/a?UTM_Source=x&MSCLKID=y&id=1')).toBe('https://example.com/a?id=1');
+  });
+
+  it('sorts remaining query params deterministically', () => {
+    expect(normalizeUrl('https://example.com/a?z=9&a=1')).toBe('https://example.com/a?a=1&z=9');
+  });
 });
 
 describe('getDraftKey', () => {
