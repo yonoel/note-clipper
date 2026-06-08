@@ -25,6 +25,14 @@ describe('renderFrontmatterValue', () => {
   it('escapes quotes for YAML strings', () => {
     expect(renderFrontmatterValue('He said "hello"')).toBe('"He said \\"hello\\""');
   });
+
+  it('escapes line breaks for single-line YAML strings', () => {
+    const rendered = renderFrontmatterValue('Line 1\n---\rLine 2');
+
+    expect(rendered).toBe('"Line 1\\n---\\rLine 2"');
+    expect(rendered).not.toContain('\n');
+    expect(rendered).not.toContain('\r');
+  });
 });
 
 describe('sanitizeFileName', () => {
