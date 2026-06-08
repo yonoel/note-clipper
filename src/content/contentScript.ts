@@ -1,3 +1,5 @@
+import { extractArticleFromDocument, type ExtractionResult } from '../shared/extraction';
+
 interface AnnotationSelectionMessage {
   type: 'annotation-selection';
   payload: {
@@ -6,6 +8,7 @@ interface AnnotationSelectionMessage {
     title: string;
     prefix?: string;
     suffix?: string;
+    extractionResult?: ExtractionResult;
   };
 }
 
@@ -111,7 +114,11 @@ function showTrigger(selection: Selection): void {
   button.textContent = 'Annotate';
   button.addEventListener('mousedown', (event) => event.preventDefault());
   button.addEventListener('click', () => {
-    const message: AnnotationSelectionMessage = { type: 'annotation-selection', payload };
+    const extractionResult = extractArticleFromDocument(document, location.href);
+    const message: AnnotationSelectionMessage = {
+      type: 'annotation-selection',
+      payload: { ...payload, extractionResult },
+    };
     chrome.runtime.sendMessage(message, () => {
       handleRuntimeLastError(chrome.runtime.lastError);
     });

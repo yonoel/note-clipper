@@ -1,4 +1,5 @@
 import { ChromeDraftRepository } from '../shared/storage';
+import type { ExtractionResult } from '../shared/extraction';
 import type { Annotation, ArticleDraft } from '../shared/types';
 import { getDraftKey } from '../shared/url';
 import { chooseExportDirectory, exportDraft } from './exporter';
@@ -12,6 +13,7 @@ interface SelectionPayload {
   title: string;
   prefix?: string;
   suffix?: string;
+  extractionResult?: ExtractionResult;
 }
 
 function nowIso(): string {
@@ -32,8 +34,41 @@ function createAnnotation(selection: SelectionPayload): Annotation {
   };
 }
 
-function isSelectionPayload(value: unknown): value is SelectionPayload {
+function isOptionalString(value: unknown): value is string | undefined {
+  return value === undefined || typeof value === 'string';
+}
+
+function isExtractionResult(value: unknown): value is ExtractionResult {
   if (!value || typeof value !== 'object') return false;
+
+  const candidate = value as Partial<ExtractionResult>;
+  const metadata = candidate.metadata;
+  const extraction = candidate.extraction;
+  if (!metadata || typeof metadata !== 'object' || !extraction || typeof extraction !== 'object') {
+    return false;
+  }
+
+  const metadataCandidate = metadata as Partial<ExtractionResult['metadata']>;
+  const extractionCandidate = extraction as Partial<ExtractionResult['extraction']>;
+  const status = extractionCandidate.status;
+
+  return (
+    typeof metadataCandidate.title === 'string' &&
+    typeof metadataCandidate.url === 'string' &&
+    typeof metadataCandidate.domain === 'string' &&
+    isOptionalString(metadataCandidate.canonicalUrl) &&
+    isOptionalString(metadataCandidate.byline) &&
+    isOptionalString(metadataCandidate.publishedAt) &&
+    (status === 'ready' || status === 'weak' || status === 'failed') &&
+    typeof extractionCandidate.markdown === 'string' &&
+    typeof extractionCandidate.textLength === 'number' &&
+    Number.isFinite(extractionCandidate.textLength) &&
+    isOptionalString(extractionCandidate.reason)
+  );
+}
+
+function parseSelectionPayload(value: unknown): SelectionPayload | undefined {
+  if (!value || typeof value !== 'object') return undefined;
 
   const candidate = value as Partial<SelectionPayload>;
   const quote = candidate.quote;
@@ -41,6 +76,7 @@ function isSelectionPayload(value: unknown): value is SelectionPayload {
   const title = candidate.title;
   const prefix = candidate.prefix;
   const suffix = candidate.suffix;
+  const extractionResult = candidate.extractionResult;
   if (
     typeof quote !== 'string' ||
     quote.length === 0 ||
@@ -50,14 +86,21 @@ function isSelectionPayload(value: unknown): value is SelectionPayload {
     (prefix !== undefined && typeof prefix !== 'string') ||
     (suffix !== undefined && typeof suffix !== 'string')
   ) {
-    return false;
+    return undefined;
   }
 
   try {
     new URL(url);
-    return true;
+    return {
+      quote,
+      url,
+      title,
+      prefix,
+      suffix,
+      extractionResult: isExtractionResult(extractionResult) ? extractionResult : undefined,
+    };
   } catch {
-    return false;
+    return undefined;
   }
 }
 
@@ -113,29 +156,36 @@ export class SidePanelApp {
   }
 
   private async consumeSelection(value: unknown): Promise<void> {
-    if (!isSelectionPayload(value)) {
+    const selection = parseSelectionPayload(value);
+    if (!selection) {
       await chrome.storage.local.remove(LAST_SELECTION_KEY);
       throw new Error('Malformed annotation selection payload.');
     }
 
-    const selection = value;
     const key = getDraftKey({ url: selection.url });
     const existing = await this.repository.loadDraft(key);
     const annotation = createAnnotation(selection);
+    const extracted = selection.extractionResult;
 
     this.draft =
       existing ??
       {
         key,
-        metadata: {
+        metadata: extracted?.metadata ?? {
           title: selection.title,
           url: selection.url,
           domain: new URL(selection.url).hostname,
         },
         tags: [],
         annotations: [],
+        extraction: extracted?.extraction,
         updatedAt: nowIso(),
       };
+
+    if (extracted && !this.draft.extraction) {
+      this.draft.metadata = extracted.metadata;
+      this.draft.extraction = extracted.extraction;
+    }
 
     this.draft.annotations.push(annotation);
     this.draft.updatedAt = nowIso();
@@ -193,7 +243,18 @@ export class SidePanelApp {
       panel.append(this.createStatus());
     }
 
-    panel.append(title, source, annotationsTitle, list);
+    panel.append(title, source);
+
+    if (this.draft.extraction?.status && this.draft.extraction.status !== 'ready') {
+      const warning = document.createElement('p');
+      warning.className = 'extraction-warning';
+      warning.textContent = `Article extraction is ${this.draft.extraction.status}: ${
+        this.draft.extraction.reason ?? 'fallback required before export.'
+      }`;
+      panel.append(warning);
+    }
+
+    panel.append(annotationsTitle, list);
     this.root.append(panel);
 
     for (const annotation of this.draft.annotations) {

@@ -21,6 +21,35 @@ const selection = {
   suffix: 'After',
 };
 
+const readyExtractionResult = {
+  metadata: {
+    title: 'Extracted Title',
+    url: selection.url,
+    canonicalUrl: 'https://example.com/article',
+    domain: 'example.com',
+    byline: 'Example Author',
+  },
+  extraction: {
+    status: 'ready',
+    markdown: '# Extracted Title\n\nExtracted article body.',
+    textLength: 900,
+  },
+};
+
+const weakExtractionResult = {
+  metadata: {
+    title: 'Weak Extracted Title',
+    url: selection.url,
+    domain: 'example.com',
+  },
+  extraction: {
+    status: 'weak',
+    markdown: 'Short page.',
+    textLength: 11,
+    reason: 'Extracted article content is too short.',
+  },
+};
+
 async function flushPromises(): Promise<void> {
   await Promise.resolve();
   await Promise.resolve();
@@ -126,6 +155,117 @@ describe('SidePanelApp', () => {
     });
     expect(data.has(runtimeKey)).toBe(false);
     expect(root.querySelector('blockquote')?.textContent).toBe(selection.quote);
+  });
+
+  it('persists valid extraction metadata and content on a new draft', async () => {
+    const { data } = setupChromeStorage({
+      [runtimeKey]: {
+        ...selection,
+        extractionResult: readyExtractionResult,
+      },
+    });
+    const root = document.querySelector<HTMLElement>('#app')!;
+
+    await new SidePanelApp(root).mount();
+
+    const draft = getSavedDraft(data);
+    expect(draft.metadata).toEqual(readyExtractionResult.metadata);
+    expect(draft.extraction).toEqual(readyExtractionResult.extraction);
+  });
+
+  it('backfills extraction onto an existing draft without losing notes', async () => {
+    const existingDraft: ArticleDraft = {
+      key: getDraftKey({ url: selection.url }),
+      metadata: {
+        title: 'Original Title',
+        url: selection.url,
+        domain: 'example.com',
+      },
+      tags: ['kept'],
+      annotations: [
+        {
+          id: 'existing',
+          quote: 'Existing quote',
+          note: 'Existing note',
+          createdAt: '2026-06-08T10:00:00.000Z',
+          updatedAt: '2026-06-08T10:00:00.000Z',
+        },
+      ],
+      updatedAt: '2026-06-08T10:00:00.000Z',
+    };
+    const { data } = setupChromeStorage({
+      [runtimeKey]: {
+        ...selection,
+        extractionResult: readyExtractionResult,
+      },
+      [existingDraft.key]: existingDraft,
+    });
+    const root = document.querySelector<HTMLElement>('#app')!;
+
+    await new SidePanelApp(root).mount();
+
+    const draft = getSavedDraft(data);
+    expect(draft.metadata).toEqual(readyExtractionResult.metadata);
+    expect(draft.extraction).toEqual(readyExtractionResult.extraction);
+    expect(draft.tags).toEqual(['kept']);
+    expect(draft.annotations).toHaveLength(2);
+    expect(draft.annotations[0]).toMatchObject({
+      id: 'existing',
+      quote: 'Existing quote',
+      note: 'Existing note',
+    });
+    expect(draft.annotations[1]).toMatchObject({
+      quote: selection.quote,
+      note: '',
+    });
+  });
+
+  it('ignores malformed extraction payloads while consuming the annotation', async () => {
+    const { data } = setupChromeStorage({
+      [runtimeKey]: {
+        ...selection,
+        extractionResult: {
+          metadata: {
+            title: 'Bad Extract',
+            url: selection.url,
+            domain: 'example.com',
+          },
+          extraction: {
+            status: 'unexpected',
+            markdown: 12,
+            textLength: 'long',
+          },
+        },
+      },
+    });
+    const root = document.querySelector<HTMLElement>('#app')!;
+
+    await new SidePanelApp(root).mount();
+
+    const draft = getSavedDraft(data);
+    expect(draft.annotations).toHaveLength(1);
+    expect(draft.extraction).toBeUndefined();
+    expect(draft.metadata).toMatchObject({
+      title: selection.title,
+      url: selection.url,
+      domain: 'example.com',
+    });
+  });
+
+  it('renders a warning when extraction is weak', async () => {
+    setupChromeStorage({
+      [runtimeKey]: {
+        ...selection,
+        extractionResult: weakExtractionResult,
+      },
+    });
+    const root = document.querySelector<HTMLElement>('#app')!;
+
+    await new SidePanelApp(root).mount();
+
+    expect(root.querySelector('.extraction-warning')?.textContent).toBe(
+      'Article extraction is weak: Extracted article content is too short.',
+    );
   });
 
   it('appends a new annotation when mounted app receives last selection changes', async () => {

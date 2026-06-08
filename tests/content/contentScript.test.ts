@@ -104,4 +104,61 @@ describe('content script selection trigger', () => {
     expect(button.style.left).toBe('222px');
     expect(button.style.top).toBe('200px');
   });
+
+  it('sends article extraction with the annotation selection message', async () => {
+    document.title = 'Extractable Article';
+    document.body.innerHTML = `
+      <article>
+        <h1>Extractable Article</h1>
+        <p>
+          Lead before <strong>selected quote</strong> and trailing context.
+          ${'Readable article body content. '.repeat(40)}
+        </p>
+      </article>
+    `;
+    const sendMessage = vi.fn((_message, callback?: () => void) => callback?.());
+    globalThis.chrome = {
+      runtime: {
+        sendMessage,
+        lastError: undefined,
+      },
+    } as unknown as typeof chrome;
+    vi.stubGlobal('innerWidth', 1024);
+    vi.stubGlobal('innerHeight', 768);
+
+    const selectedText = document.querySelector('strong')?.firstChild;
+    if (!selectedText) throw new Error('Missing selected text node');
+    const range = document.createRange();
+    range.selectNodeContents(selectedText);
+    range.getBoundingClientRect = () => new DOMRect(20, 20, 120, 20);
+
+    const selection = window.getSelection();
+    if (!selection) throw new Error('Missing window selection');
+    selection.removeAllRanges();
+    selection.addRange(range);
+    document.dispatchEvent(new Event('selectionchange'));
+
+    await new Promise((resolve) => window.setTimeout(resolve, 0));
+    document.querySelector<HTMLButtonElement>('#opc-note-clipper-trigger')?.click();
+
+    expect(sendMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'annotation-selection',
+        payload: expect.objectContaining({
+          quote: 'selected quote',
+          extractionResult: expect.objectContaining({
+            metadata: expect.objectContaining({
+              title: 'Extractable Article',
+              url: window.location.href,
+            }),
+            extraction: expect.objectContaining({
+              status: 'ready',
+              markdown: expect.stringContaining('Readable article body content'),
+            }),
+          }),
+        }),
+      }),
+      expect.any(Function),
+    );
+  });
 });
