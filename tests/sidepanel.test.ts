@@ -1,10 +1,203 @@
-test('renders scaffold title into a side panel root', async () => {
-  document.body.innerHTML = '<main id="app"></main>';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { SidePanelApp } from '../src/sidepanel/sidePanelApp';
+import type { ArticleDraft } from '../src/shared/types';
+import { getDraftKey } from '../src/shared/url';
 
-  const { renderSidePanel } = await import('../src/sidepanel/main');
-  const app = document.createElement('main');
+type StorageChange = chrome.storage.StorageChange;
 
-  renderSidePanel(app);
+const runtimeKey = 'runtime:lastSelection';
 
-  expect(app.textContent).toBe('Note Clipper');
+const selection = {
+  quote: 'Selected text',
+  url: 'https://example.com/article?utm_source=test',
+  title: 'Example Article',
+  prefix: 'Before',
+  suffix: 'After',
+};
+
+async function flushPromises(): Promise<void> {
+  await Promise.resolve();
+  await Promise.resolve();
+  await Promise.resolve();
+}
+
+function setupChromeStorage(initialData: Record<string, unknown> = {}) {
+  const data = new Map<string, unknown>(Object.entries(initialData));
+  const listeners = new Set<
+    (changes: Record<string, StorageChange>, areaName: string) => void
+  >();
+
+  globalThis.chrome = {
+    storage: {
+      local: {
+        get: vi.fn(async (key: string) => ({ [key]: data.get(key) })),
+        set: vi.fn(async (value: Record<string, unknown>) => {
+          const changes: Record<string, StorageChange> = {};
+          for (const [key, newValue] of Object.entries(value)) {
+            changes[key] = { oldValue: data.get(key), newValue };
+            data.set(key, newValue);
+          }
+          for (const listener of listeners) listener(changes, 'local');
+        }),
+        remove: vi.fn(async (key: string) => {
+          const oldValue = data.get(key);
+          data.delete(key);
+          for (const listener of listeners) {
+            listener({ [key]: { oldValue } }, 'local');
+          }
+        }),
+      },
+      onChanged: {
+        addListener: vi.fn((listener) => {
+          listeners.add(listener);
+        }),
+        removeListener: vi.fn((listener) => {
+          listeners.delete(listener);
+        }),
+      },
+    },
+  } as unknown as typeof chrome;
+
+  return { data, listeners };
+}
+
+function getSavedDraft(data: Map<string, unknown>, url = selection.url): ArticleDraft {
+  const draft = data.get(getDraftKey({ url }));
+  if (!draft) throw new Error('Expected draft to be saved.');
+  return draft as ArticleDraft;
+}
+
+describe('SidePanelApp', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.spyOn(crypto, 'randomUUID')
+      .mockReturnValueOnce('00000000-0000-4000-8000-000000000001')
+      .mockReturnValueOnce('00000000-0000-4000-8000-000000000002')
+      .mockReturnValueOnce('00000000-0000-4000-8000-000000000003');
+    document.body.innerHTML = '<main id="app"></main>';
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    Reflect.deleteProperty(globalThis, 'chrome');
+  });
+
+  it('consumes last selection, creates a draft annotation, and removes runtime key', async () => {
+    const { data } = setupChromeStorage({ [runtimeKey]: selection });
+    const root = document.querySelector<HTMLElement>('#app')!;
+
+    await new SidePanelApp(root).mount();
+
+    const draft = getSavedDraft(data);
+    expect(draft.metadata).toMatchObject({
+      title: selection.title,
+      url: selection.url,
+      domain: 'example.com',
+    });
+    expect(draft.annotations).toHaveLength(1);
+    expect(draft.annotations[0]).toMatchObject({
+      id: '00000000-0000-4000-8000-000000000001',
+      quote: selection.quote,
+      note: '',
+      prefix: selection.prefix,
+      suffix: selection.suffix,
+    });
+    expect(data.has(runtimeKey)).toBe(false);
+    expect(root.querySelector('blockquote')?.textContent).toBe(selection.quote);
+  });
+
+  it('appends a new annotation when mounted app receives last selection changes', async () => {
+    const { data } = setupChromeStorage({ [runtimeKey]: selection });
+    const root = document.querySelector<HTMLElement>('#app')!;
+    await new SidePanelApp(root).mount();
+
+    await chrome.storage.local.set({
+      [runtimeKey]: {
+        ...selection,
+        quote: 'Second selected text',
+      },
+    });
+    await flushPromises();
+
+    const draft = getSavedDraft(data);
+    expect(draft.annotations.map((annotation) => annotation.quote)).toEqual([
+      selection.quote,
+      'Second selected text',
+    ]);
+    expect(data.has(runtimeKey)).toBe(false);
+    expect(root.querySelectorAll('.annotation')).toHaveLength(2);
+  });
+
+  it('persists note input after typing without requiring blur or change', async () => {
+    const { data } = setupChromeStorage({ [runtimeKey]: selection });
+    const root = document.querySelector<HTMLElement>('#app')!;
+    await new SidePanelApp(root).mount();
+
+    const textarea = root.querySelector<HTMLTextAreaElement>('textarea')!;
+    textarea.value = 'Typed note';
+    textarea.dispatchEvent(new InputEvent('input', { bubbles: true }));
+    await vi.advanceTimersByTimeAsync(350);
+
+    expect(getSavedDraft(data).annotations[0].note).toBe('Typed note');
+  });
+
+  it('deletes an annotation and persists the draft', async () => {
+    const { data } = setupChromeStorage({ [runtimeKey]: selection });
+    const root = document.querySelector<HTMLElement>('#app')!;
+    await new SidePanelApp(root).mount();
+
+    root.querySelector<HTMLButtonElement>('[data-action="delete"]')!.click();
+    await flushPromises();
+
+    expect(getSavedDraft(data).annotations).toHaveLength(0);
+    expect(root.querySelectorAll('.annotation')).toHaveLength(0);
+  });
+
+  it('renders user-controlled title, url, quote, and note as safe text', async () => {
+    const unsafeUrl = 'https://example.com/unsafe';
+    const unsafeDraft: ArticleDraft = {
+      key: getDraftKey({ url: unsafeUrl }),
+      metadata: {
+        title: '<img src=x onerror=alert(1)>',
+        url: 'https://example.com/<script>alert(1)</script>',
+        domain: 'example.com',
+      },
+      tags: [],
+      annotations: [
+        {
+          id: 'existing',
+          quote: '<script>alert(2)</script>',
+          note: '<img src=x onerror=alert(3)>',
+          createdAt: '2026-06-08T10:00:00.000Z',
+          updatedAt: '2026-06-08T10:00:00.000Z',
+        },
+      ],
+      updatedAt: '2026-06-08T10:00:00.000Z',
+    };
+    setupChromeStorage({
+      [runtimeKey]: {
+        quote: '<b>new quote</b>',
+        url: unsafeUrl,
+        title: '<svg onload=alert(4)>',
+      },
+      [unsafeDraft.key]: unsafeDraft,
+    });
+    const root = document.querySelector<HTMLElement>('#app')!;
+
+    await new SidePanelApp(root).mount();
+
+    expect(root.querySelector('h1')?.textContent).toBe(unsafeDraft.metadata.title);
+    expect(root.querySelector('.source')?.textContent).toBe(unsafeDraft.metadata.url);
+    expect(root.querySelector('blockquote')?.textContent).toBe(
+      unsafeDraft.annotations[0].quote,
+    );
+    expect(root.querySelector<HTMLTextAreaElement>('textarea')?.value).toBe(
+      unsafeDraft.annotations[0].note,
+    );
+    expect(root.querySelector('script')).toBeNull();
+    expect(root.innerHTML).not.toContain('<script');
+    expect(root.innerHTML).not.toContain('<img');
+    expect(root.innerHTML).not.toContain('<svg');
+  });
 });

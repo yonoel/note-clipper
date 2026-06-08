@@ -2,6 +2,9 @@ import { ChromeDraftRepository } from '../shared/storage';
 import type { Annotation, ArticleDraft } from '../shared/types';
 import { getDraftKey } from '../shared/url';
 
+const LAST_SELECTION_KEY = 'runtime:lastSelection';
+const NOTE_SAVE_DELAY_MS = 300;
+
 interface SelectionPayload {
   quote: string;
   url: string;
@@ -28,8 +31,48 @@ function createAnnotation(selection: SelectionPayload): Annotation {
   };
 }
 
+function isSelectionPayload(value: unknown): value is SelectionPayload {
+  if (!value || typeof value !== 'object') return false;
+
+  const candidate = value as Partial<SelectionPayload>;
+  const quote = candidate.quote;
+  const url = candidate.url;
+  const title = candidate.title;
+  if (
+    typeof quote !== 'string' ||
+    quote.length === 0 ||
+    typeof url !== 'string' ||
+    url.length === 0 ||
+    typeof title !== 'string'
+  ) {
+    return false;
+  }
+
+  try {
+    new URL(url);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export class SidePanelApp {
   private draft?: ArticleDraft;
+  private statusMessage?: string;
+  private readonly noteSaveTimers = new Map<string, number>();
+  private readonly handleStorageChanged = (
+    changes: Record<string, chrome.storage.StorageChange>,
+    areaName: string,
+  ): void => {
+    if (areaName !== 'local') return;
+
+    const selection = changes[LAST_SELECTION_KEY]?.newValue;
+    if (!selection) return;
+
+    void this.consumeSelection(selection).catch((error: unknown) => {
+      this.reportError('Unable to add the latest annotation.', error);
+    });
+  };
 
   constructor(
     private readonly root: HTMLElement,
@@ -37,15 +80,40 @@ export class SidePanelApp {
   ) {}
 
   async mount(): Promise<void> {
-    await this.consumeLastSelection();
+    chrome.storage.onChanged.addListener(this.handleStorageChanged);
+
+    try {
+      await this.consumeLastSelection();
+    } catch (error: unknown) {
+      this.reportError('Unable to load the latest annotation.', error);
+    }
+
     this.render();
   }
 
+  unmount(): void {
+    chrome.storage.onChanged.removeListener(this.handleStorageChanged);
+    for (const timerId of this.noteSaveTimers.values()) {
+      window.clearTimeout(timerId);
+    }
+    this.noteSaveTimers.clear();
+  }
+
   private async consumeLastSelection(): Promise<void> {
-    const result = await chrome.storage.local.get('runtime:lastSelection');
-    const selection = result['runtime:lastSelection'] as SelectionPayload | undefined;
+    const result = await chrome.storage.local.get(LAST_SELECTION_KEY);
+    const selection = result[LAST_SELECTION_KEY];
     if (!selection) return;
 
+    await this.consumeSelection(selection);
+  }
+
+  private async consumeSelection(value: unknown): Promise<void> {
+    if (!isSelectionPayload(value)) {
+      await chrome.storage.local.remove(LAST_SELECTION_KEY);
+      throw new Error('Malformed annotation selection payload.');
+    }
+
+    const selection = value;
     const key = getDraftKey({ url: selection.url });
     const existing = await this.repository.loadDraft(key);
     const annotation = createAnnotation(selection);
@@ -67,7 +135,15 @@ export class SidePanelApp {
     this.draft.annotations.push(annotation);
     this.draft.updatedAt = nowIso();
     await this.repository.saveDraft(this.draft);
-    await chrome.storage.local.remove('runtime:lastSelection');
+    await chrome.storage.local.remove(LAST_SELECTION_KEY);
+    this.statusMessage = undefined;
+    this.render();
+  }
+
+  private reportError(message: string, error: unknown): void {
+    console.error(`[opc-note-clipper] ${message}`, error);
+    this.statusMessage = message;
+    this.render();
   }
 
   private render(): void {
@@ -82,6 +158,10 @@ export class SidePanelApp {
 
       const description = document.createElement('p');
       description.textContent = 'Select text on a page to create an annotation.';
+
+      if (this.statusMessage) {
+        empty.append(this.createStatus());
+      }
 
       empty.append(title, description);
       this.root.append(empty);
@@ -104,12 +184,24 @@ export class SidePanelApp {
     const list = document.createElement('div');
     list.id = 'annotations';
 
+    if (this.statusMessage) {
+      panel.append(this.createStatus());
+    }
+
     panel.append(title, source, annotationsTitle, list);
     this.root.append(panel);
 
     for (const annotation of this.draft.annotations) {
       list.append(this.createAnnotationItem(annotation));
     }
+  }
+
+  private createStatus(): HTMLElement {
+    const status = document.createElement('p');
+    status.className = 'status';
+    status.setAttribute('role', 'status');
+    status.textContent = this.statusMessage ?? '';
+    return status;
   }
 
   private createAnnotationItem(annotation: Annotation): HTMLElement {
@@ -122,11 +214,17 @@ export class SidePanelApp {
     const textarea = document.createElement('textarea');
     textarea.setAttribute('aria-label', 'Annotation note');
     textarea.value = annotation.note;
-    textarea.addEventListener('change', async () => {
-      annotation.note = textarea.value;
-      annotation.updatedAt = nowIso();
-      this.draft!.updatedAt = nowIso();
-      await this.repository.saveDraft(this.draft!);
+    textarea.addEventListener('input', () => {
+      const existingTimer = this.noteSaveTimers.get(annotation.id);
+      if (existingTimer !== undefined) {
+        window.clearTimeout(existingTimer);
+      }
+
+      const timerId = window.setTimeout(() => {
+        this.noteSaveTimers.delete(annotation.id);
+        void this.saveAnnotationNote(annotation, textarea.value);
+      }, NOTE_SAVE_DELAY_MS);
+      this.noteSaveTimers.set(annotation.id, timerId);
     });
 
     const actions = document.createElement('div');
@@ -141,17 +239,44 @@ export class SidePanelApp {
     deleteButton.type = 'button';
     deleteButton.dataset.action = 'delete';
     deleteButton.textContent = 'Delete';
-    deleteButton.addEventListener('click', async () => {
-      this.draft!.annotations = this.draft!.annotations.filter(
-        (candidate) => candidate.id !== annotation.id,
-      );
-      this.draft!.updatedAt = nowIso();
-      await this.repository.saveDraft(this.draft!);
-      this.render();
+    deleteButton.addEventListener('click', () => {
+      void this.deleteAnnotation(annotation.id);
     });
 
     actions.append(locateButton, deleteButton);
     item.append(quote, textarea, actions);
     return item;
+  }
+
+  private async saveAnnotationNote(annotation: Annotation, note: string): Promise<void> {
+    try {
+      annotation.note = note;
+      annotation.updatedAt = nowIso();
+      this.draft!.updatedAt = nowIso();
+      await this.repository.saveDraft(this.draft!);
+      this.statusMessage = undefined;
+    } catch (error: unknown) {
+      this.reportError('Unable to save the annotation note.', error);
+    }
+  }
+
+  private async deleteAnnotation(annotationId: string): Promise<void> {
+    try {
+      const timerId = this.noteSaveTimers.get(annotationId);
+      if (timerId !== undefined) {
+        window.clearTimeout(timerId);
+        this.noteSaveTimers.delete(annotationId);
+      }
+
+      this.draft!.annotations = this.draft!.annotations.filter(
+        (candidate) => candidate.id !== annotationId,
+      );
+      this.draft!.updatedAt = nowIso();
+      await this.repository.saveDraft(this.draft!);
+      this.statusMessage = undefined;
+      this.render();
+    } catch (error: unknown) {
+      this.reportError('Unable to delete the annotation.', error);
+    }
   }
 }

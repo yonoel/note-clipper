@@ -14,7 +14,10 @@ export function renderSidePanel(root: HTMLElement): SidePanelApp | undefined {
   }
 
   const app = new SidePanelApp(root);
-  void app.mount();
+  void app.mount().catch((error: unknown) => {
+    console.error('[opc-note-clipper] failed to mount side panel', error);
+    root.textContent = 'Unable to load Note Clipper.';
+  });
   return app;
 }
 
