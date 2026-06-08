@@ -240,6 +240,26 @@ describe('content script selection trigger', () => {
     expect(document.querySelector('.opc-note-clipper-highlight')).toBeNull();
   });
 
+  it('does not fall back to the first occurrence when stale context matches nothing', () => {
+    document.body.innerHTML = `
+      <article>
+        <p>Alpha Shared quote first tail.</p>
+        <p>Beta Shared quote second tail.</p>
+      </article>
+    `;
+
+    expect(
+      handleLocateAnnotationMessage({
+        type: 'locate-annotation',
+        quote: 'Shared quote',
+        prefix: 'Missing prefix',
+        suffix: 'Missing suffix',
+      }),
+    ).toEqual({ found: false });
+
+    expect(document.querySelector('.opc-note-clipper-highlight')).toBeNull();
+  });
+
   it('sends article extraction with the annotation selection message', async () => {
     document.title = 'Extractable Article';
     document.body.innerHTML = `

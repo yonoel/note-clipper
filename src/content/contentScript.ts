@@ -163,7 +163,7 @@ function findQuoteStartIndex(text: string, quote: string, context: LocateContext
     fromIndex = startIndex + Math.max(quote.length, 1);
   }
 
-  return bestIndex;
+  return bestScore > 0 ? bestIndex : -1;
 }
 
 function wrapTextSegment(node: Text, startOffset: number, endOffset: number): HTMLElement | undefined {
