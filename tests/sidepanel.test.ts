@@ -21,8 +21,14 @@ async function flushPromises(): Promise<void> {
   await Promise.resolve();
 }
 
+function cloneStorageValue<T>(value: T): T {
+  return value === undefined ? value : structuredClone(value);
+}
+
 function setupChromeStorage(initialData: Record<string, unknown> = {}) {
-  const data = new Map<string, unknown>(Object.entries(initialData));
+  const data = new Map<string, unknown>(
+    Object.entries(initialData).map(([key, value]) => [key, cloneStorageValue(value)]),
+  );
   const listeners = new Set<
     (changes: Record<string, StorageChange>, areaName: string) => void
   >();
@@ -30,12 +36,19 @@ function setupChromeStorage(initialData: Record<string, unknown> = {}) {
   globalThis.chrome = {
     storage: {
       local: {
-        get: vi.fn(async (key: string) => ({ [key]: data.get(key) })),
+        get: vi.fn(async (key: string) => ({
+          [key]: cloneStorageValue(data.get(key)),
+        })),
         set: vi.fn(async (value: Record<string, unknown>) => {
           const changes: Record<string, StorageChange> = {};
           for (const [key, newValue] of Object.entries(value)) {
-            changes[key] = { oldValue: data.get(key), newValue };
-            data.set(key, newValue);
+            const oldValue = data.get(key);
+            const storedValue = cloneStorageValue(newValue);
+            changes[key] = {
+              oldValue: cloneStorageValue(oldValue),
+              newValue: cloneStorageValue(storedValue),
+            };
+            data.set(key, storedValue);
           }
           for (const listener of listeners) listener(changes, 'local');
         }),
@@ -43,7 +56,7 @@ function setupChromeStorage(initialData: Record<string, unknown> = {}) {
           const oldValue = data.get(key);
           data.delete(key);
           for (const listener of listeners) {
-            listener({ [key]: { oldValue } }, 'local');
+            listener({ [key]: { oldValue: cloneStorageValue(oldValue) } }, 'local');
           }
         }),
       },
@@ -64,7 +77,7 @@ function setupChromeStorage(initialData: Record<string, unknown> = {}) {
 function getSavedDraft(data: Map<string, unknown>, url = selection.url): ArticleDraft {
   const draft = data.get(getDraftKey({ url }));
   if (!draft) throw new Error('Expected draft to be saved.');
-  return draft as ArticleDraft;
+  return cloneStorageValue(draft) as ArticleDraft;
 }
 
 describe('SidePanelApp', () => {
@@ -140,6 +153,32 @@ describe('SidePanelApp', () => {
     await vi.advanceTimersByTimeAsync(350);
 
     expect(getSavedDraft(data).annotations[0].note).toBe('Typed note');
+  });
+
+  it('keeps pending note input when a new selection arrives before debounce saves', async () => {
+    const { data } = setupChromeStorage({ [runtimeKey]: selection });
+    const root = document.querySelector<HTMLElement>('#app')!;
+    await new SidePanelApp(root).mount();
+
+    const textarea = root.querySelector<HTMLTextAreaElement>('textarea')!;
+    textarea.value = 'Pending note';
+    textarea.dispatchEvent(new InputEvent('input', { bubbles: true }));
+
+    await chrome.storage.local.set({
+      [runtimeKey]: {
+        ...selection,
+        quote: 'Second selected text',
+      },
+    });
+    await flushPromises();
+    await vi.advanceTimersByTimeAsync(350);
+
+    const draft = getSavedDraft(data);
+    expect(draft.annotations.map((annotation) => annotation.quote)).toEqual([
+      selection.quote,
+      'Second selected text',
+    ]);
+    expect(draft.annotations[0].note).toBe('Pending note');
   });
 
   it('deletes an annotation and persists the draft', async () => {

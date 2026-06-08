@@ -38,12 +38,16 @@ function isSelectionPayload(value: unknown): value is SelectionPayload {
   const quote = candidate.quote;
   const url = candidate.url;
   const title = candidate.title;
+  const prefix = candidate.prefix;
+  const suffix = candidate.suffix;
   if (
     typeof quote !== 'string' ||
     quote.length === 0 ||
     typeof url !== 'string' ||
     url.length === 0 ||
-    typeof title !== 'string'
+    typeof title !== 'string' ||
+    (prefix !== undefined && typeof prefix !== 'string') ||
+    (suffix !== undefined && typeof suffix !== 'string')
   ) {
     return false;
   }
@@ -222,7 +226,7 @@ export class SidePanelApp {
 
       const timerId = window.setTimeout(() => {
         this.noteSaveTimers.delete(annotation.id);
-        void this.saveAnnotationNote(annotation, textarea.value);
+        void this.saveAnnotationNote(annotation.id, textarea.value);
       }, NOTE_SAVE_DELAY_MS);
       this.noteSaveTimers.set(annotation.id, timerId);
     });
@@ -248,12 +252,17 @@ export class SidePanelApp {
     return item;
   }
 
-  private async saveAnnotationNote(annotation: Annotation, note: string): Promise<void> {
+  private async saveAnnotationNote(annotationId: string, note: string): Promise<void> {
     try {
+      const annotation = this.draft?.annotations.find(
+        (candidate) => candidate.id === annotationId,
+      );
+      if (!this.draft || !annotation) return;
+
       annotation.note = note;
       annotation.updatedAt = nowIso();
-      this.draft!.updatedAt = nowIso();
-      await this.repository.saveDraft(this.draft!);
+      this.draft.updatedAt = nowIso();
+      await this.repository.saveDraft(this.draft);
       this.statusMessage = undefined;
     } catch (error: unknown) {
       this.reportError('Unable to save the annotation note.', error);
