@@ -30,33 +30,41 @@ function getRangeContainer(range: Range): Element {
   return ancestorElement?.closest('article') || ancestorElement || document.body;
 }
 
+function getTextBeforeRange(container: Element, range: Range): string | undefined {
+  try {
+    const beforeRange = document.createRange();
+    beforeRange.selectNodeContents(container);
+    beforeRange.setEnd(range.startContainer, range.startOffset);
+    return normalizeText(beforeRange.toString()).slice(-CONTEXT_WINDOW) || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function getTextAfterRange(container: Element, range: Range): string | undefined {
+  try {
+    const afterRange = document.createRange();
+    afterRange.selectNodeContents(container);
+    afterRange.setStart(range.endContainer, range.endOffset);
+    return normalizeText(afterRange.toString()).slice(0, CONTEXT_WINDOW) || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function getSelectionContext(selection: Selection): AnnotationSelectionMessage['payload'] | undefined {
   const quote = selection.toString().trim();
   if (!quote) return undefined;
 
   const range = selection.getRangeAt(0);
-  const containerText = normalizeText(getRangeContainer(range).textContent || '');
-  const normalizedQuote = normalizeText(quote);
-  const quoteIndex = normalizedQuote ? containerText.indexOf(normalizedQuote) : -1;
-
-  let prefix: string | undefined;
-  let suffix: string | undefined;
-
-  if (quoteIndex >= 0) {
-    const quoteEnd = quoteIndex + normalizedQuote.length;
-    const prefixStart = Math.max(0, quoteIndex - CONTEXT_WINDOW);
-    const suffixEnd = Math.min(containerText.length, quoteEnd + CONTEXT_WINDOW);
-
-    prefix = containerText.slice(prefixStart, quoteIndex);
-    suffix = containerText.slice(quoteEnd, suffixEnd);
-  }
+  const container = getRangeContainer(range);
 
   return {
     quote,
     url: location.href,
     title: document.title,
-    prefix,
-    suffix,
+    prefix: getTextBeforeRange(container, range),
+    suffix: getTextAfterRange(container, range),
   };
 }
 

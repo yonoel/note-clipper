@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   getSelectionContext,
   handleRuntimeLastError,
@@ -7,6 +7,12 @@ import {
 } from '../../src/content/contentScript';
 
 describe('content script selection trigger', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    window.getSelection()?.removeAllRanges();
+  });
+
   it('extracts context from multi-node selections', () => {
     document.title = 'Selection Fixture';
     document.body.innerHTML = `
@@ -41,6 +47,34 @@ describe('content script selection trigger', () => {
     expect(payload?.suffix).toContain('and closing context after the selected quote');
   });
 
+  it('uses the selected occurrence context when text repeats', () => {
+    document.title = 'Repeated Text Fixture';
+    document.body.innerHTML = `
+      <article>
+        <p>Repeated phrase has first-only context before unrelated content.</p>
+        <p>Second occurrence lead-in <strong>Repeated phrase</strong> second occurrence tail.</p>
+      </article>
+    `;
+
+    const selectedText = document.querySelector('strong')?.firstChild;
+    if (!selectedText) throw new Error('Missing repeated phrase text node');
+
+    const range = document.createRange();
+    range.selectNodeContents(selectedText);
+
+    const selection = window.getSelection();
+    if (!selection) throw new Error('Missing window selection');
+    selection.removeAllRanges();
+    selection.addRange(range);
+
+    const payload = getSelectionContext(selection);
+
+    expect(payload?.quote).toBe('Repeated phrase');
+    expect(payload?.prefix).toContain('Second occurrence lead-in');
+    expect(payload?.prefix).not.toContain('first-only context');
+    expect(payload?.suffix).toContain('second occurrence tail');
+  });
+
   it('suppresses only the missing listener runtime error', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
 
@@ -58,7 +92,7 @@ describe('content script selection trigger', () => {
     );
   });
 
-  it('warns when positioning would exceed viewport edges', () => {
+  it('keeps trigger position within viewport edges', () => {
     const button = document.createElement('button');
     vi.spyOn(button, 'offsetWidth', 'get').mockReturnValue(90);
     vi.spyOn(button, 'offsetHeight', 'get').mockReturnValue(32);
