@@ -1,6 +1,7 @@
 import { ChromeDraftRepository } from '../shared/storage';
 import type { Annotation, ArticleDraft } from '../shared/types';
 import { getDraftKey } from '../shared/url';
+import { chooseExportDirectory, exportDraft } from './exporter';
 
 const LAST_SELECTION_KEY = 'runtime:lastSelection';
 const NOTE_SAVE_DELAY_MS = 300;
@@ -198,6 +199,48 @@ export class SidePanelApp {
     for (const annotation of this.draft.annotations) {
       list.append(this.createAnnotationItem(annotation));
     }
+
+    const exportSection = document.createElement('section');
+    exportSection.className = 'export-actions';
+    exportSection.innerHTML = `
+      <button type="button" data-action="choose-directory">Choose export directory</button>
+      <button type="button" data-action="export">Export Markdown</button>
+      <p class="export-status" aria-live="polite"></p>
+    `;
+    this.root.querySelector('.panel')!.append(exportSection);
+
+    const status =
+      exportSection.querySelector<HTMLParagraphElement>('.export-status')!;
+    exportSection
+      .querySelector('[data-action="choose-directory"]')!
+      .addEventListener('click', async () => {
+        try {
+          await chooseExportDirectory();
+          status.textContent = 'Export directory configured.';
+        } catch (error: unknown) {
+          status.textContent =
+            error instanceof Error ? error.message : 'Directory selection failed.';
+        }
+      });
+
+    exportSection
+      .querySelector('[data-action="export"]')!
+      .addEventListener('click', async () => {
+        try {
+          const settings = await this.repository.loadSettings();
+          const filename = await exportDraft(
+            this.draft!,
+            settings,
+            new Date().toISOString().slice(0, 10),
+          );
+          this.draft!.lastExportedFileName = filename;
+          await this.repository.saveDraft(this.draft!);
+          status.textContent = `Exported ${filename}`;
+        } catch (error: unknown) {
+          status.textContent =
+            error instanceof Error ? error.message : 'Export failed.';
+        }
+      });
   }
 
   private createStatus(): HTMLElement {

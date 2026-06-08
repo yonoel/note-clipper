@@ -1,7 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { chooseExportDirectory, exportDraft } from '../src/sidepanel/exporter';
 import { SidePanelApp } from '../src/sidepanel/sidePanelApp';
 import type { ArticleDraft } from '../src/shared/types';
 import { getDraftKey } from '../src/shared/url';
+
+vi.mock('../src/sidepanel/exporter', () => ({
+  chooseExportDirectory: vi.fn(),
+  exportDraft: vi.fn(),
+}));
 
 type StorageChange = chrome.storage.StorageChange;
 
@@ -191,6 +197,44 @@ describe('SidePanelApp', () => {
 
     expect(getSavedDraft(data).annotations).toHaveLength(0);
     expect(root.querySelectorAll('.annotation')).toHaveLength(0);
+  });
+
+  it('exports the current draft and records the exported filename', async () => {
+    vi.setSystemTime(new Date('2026-06-08T12:00:00.000Z'));
+    vi.mocked(exportDraft).mockResolvedValueOnce('Example Article.md');
+    const { data } = setupChromeStorage({ [runtimeKey]: selection });
+    const root = document.querySelector<HTMLElement>('#app')!;
+    await new SidePanelApp(root).mount();
+
+    root.querySelector<HTMLButtonElement>('[data-action="export"]')!.click();
+    await flushPromises();
+    await flushPromises();
+
+    const draft = getSavedDraft(data);
+    expect(exportDraft).toHaveBeenCalledWith(
+      expect.objectContaining({ key: draft.key }),
+      expect.objectContaining({ filenameTemplate: '{{title}}.md' }),
+      '2026-06-08',
+    );
+    expect(draft.lastExportedFileName).toBe('Example Article.md');
+    expect(root.querySelector('.export-status')?.textContent).toBe(
+      'Exported Example Article.md',
+    );
+  });
+
+  it('chooses an export directory and reports success', async () => {
+    vi.mocked(chooseExportDirectory).mockResolvedValueOnce(undefined);
+    setupChromeStorage({ [runtimeKey]: selection });
+    const root = document.querySelector<HTMLElement>('#app')!;
+    await new SidePanelApp(root).mount();
+
+    root.querySelector<HTMLButtonElement>('[data-action="choose-directory"]')!.click();
+    await flushPromises();
+
+    expect(chooseExportDirectory).toHaveBeenCalledOnce();
+    expect(root.querySelector('.export-status')?.textContent).toBe(
+      'Export directory configured.',
+    );
   });
 
   it('renders user-controlled title, url, quote, and note as safe text', async () => {
